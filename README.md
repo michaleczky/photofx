@@ -127,6 +127,14 @@ photofx/
   clears it. The look is applied on top of the enhance edits and shows
   in the grid thumbnails too. The pane's visibility is remembered
   between sessions.
+- **Export** (`Ctrl+E`): writes the selected photos with every edit baked
+  in — crop, rotation, enhance sliders and the filter look, at full
+  resolution, EXIF kept (orientation dropped, the pixels are upright) and
+  the ICC profile preserved. In the viewer, Export asks for a file
+  (JPEG/PNG/TIFF/WebP); in the grid it exports the whole selection to a
+  folder as `<stem>-edit.jpg`. Existing files are never overwritten — a
+  name collision becomes `-edit-1`, `-edit-2`, ... — and the original and
+  its sidecar are never touched.
 - **Update check**: on startup both apps quietly look for a newer
   GitHub release in the background, never blocking startup. When one
   is found a dialog offers to open the download page in the browser;
@@ -169,7 +177,8 @@ python3 -m venv .venv
 ```
 
 Packaging is declared in `pyproject.toml` (PEP 621); the version lives
-there too. Build a distributable wheel with
+in `photofx/__init__.py` (`__version__`) and is picked up dynamically at
+build time. Build a distributable wheel with
 `pip wheel --no-deps -w dist .`.
 
 (Or run with any Python ≥ 3.10 that has
@@ -201,6 +210,7 @@ without any shell setup.
 | --- | --- |
 | `P` / `X` / `U` | pick / reject / clear flag |
 | `[` / `]` | rotate left / right |
+| `Ctrl+E` | export selection to a folder |
 | `Delete` | move selection to `.photofx_trash` |
 | arrows | move selection |
 | `Ctrl+A` / `Esc` | select all / clear selection |
@@ -214,7 +224,8 @@ first launch (a folder picker only appears when neither exists). The
 folder shown is remembered for the next launch. Or open it from the grid
 app by double-clicking a photo.
 
-- `←`/`→` navigate, `P`/`X`/`U` flag, `[`/`]` rotate, `Delete` delete.
+- `←`/`→` navigate, `P`/`X`/`U` flag, `[`/`]` rotate, `Ctrl+E` export
+(what the canvas shows, baked into a new file), `Delete` delete.
 `+`/`-` zoom in/out (also the mouse wheel), `0` fit to window; drag the
 image to pan while zoomed in. `E`/`F`/`I` toggle the Enhance / Filters /
 Info panes on the right edge. The **Pick**/**Reject** buttons are
@@ -252,8 +263,8 @@ Deleting the sidecar file resets the photo to its original state.
 ```bash
 .venv/bin/pip install -r requirements-dev.txt
 
-.venv/bin/python -m pytest tests/ -m "not gui"   # fast headless loop (~30 s)
-.venv/bin/python -m pytest tests/               # the whole suite (GUI included)
+.venv/bin/python -m pytest tests/ -m "not gui"   # headless loop (~5 s, 163 tests)
+.venv/bin/python -m pytest tests/               # the whole suite (~1 min, 211 tests)
 ```
 
 Tests are grouped by markers, so you can run just the layer you are
@@ -276,12 +287,13 @@ working on:
 
   ```bash
   sudo apt-get install xvfb            # pytest-xdist is in requirements-dev.txt
-  xvfb-run -a .venv/bin/python -m pytest -q -m gui -n 4
+  xvfb-run -a .venv/bin/python -m pytest -q -m gui -n 4   # ~15 s
   ```
 
 The suite also runs in GitHub Actions on every push and pull request
 (`.github/workflows/tests.yml`): the headless layer directly, the gui
-tests under Xvfb.
+tests under Xvfb — the gui leg takes about 13 s on the runner, the
+whole workflow about a minute.
 
 ## Icon credits
 
