@@ -2,6 +2,12 @@
 
 The viewer is tested as its own application: on its own Tk root, without
 the grid app, plus the standalone entry point (python -m photofx.viewer).
+
+GUI boots are expensive (Tk root + first full-resolution render, roughly
+1.5 s each), so each class is written as chained scenario tests: one
+viewer boot, then a sequence of user actions with assertions along the
+way. Every step sets up what the next step needs; nothing is deleted,
+only regrouped.
 """
 
 from __future__ import annotations
@@ -35,6 +41,12 @@ def viewer(photo_dir):
     window = Viewer(root, photos, 0, on_change=save_photo)
     window.update_idletasks()
     yield window
+    job = getattr(window, "_show_job", None)     # a pending debounce redraw
+    if job is not None:                          # would fire on a dead widget
+        try:
+            window.after_cancel(job)
+        except Exception:
+            pass
     if window.winfo_exists():
         window.destroy()
     root.destroy()
@@ -42,23 +54,24 @@ def viewer(photo_dir):
 
 @requires_display
 class TestFlagToggles:
-    def test_toggle_pick_sets_then_clears(self, viewer, photo_dir):
-        viewer.toggle_pick()
-        assert viewer.photo.flag == "pick"
-        assert load_photo(photo_dir / viewer.photo.name).flag == "pick"
-        viewer.toggle_pick()
-        assert viewer.photo.flag is None
-        assert load_photo(photo_dir / viewer.photo.name).flag is None
+    def test_flag_toggles_round_trip(self, viewer, photo_dir):
+        name = viewer.photo.name
+        stored = lambda: load_photo(photo_dir / name)
 
-    def test_pick_replaces_reject_and_vice_versa(self, viewer):
-        viewer.set_flag("reject")
+        viewer.toggle_pick()                      # pick sets and persists
+        assert viewer.photo.flag == "pick"
+        assert stored().flag == "pick"
+        viewer.toggle_pick()                      # toggling again clears
+        assert viewer.photo.flag is None
+        assert stored().flag is None
+
+        viewer.set_flag("reject")                 # pick replaces reject...
         viewer.toggle_pick()
         assert viewer.photo.flag == "pick"
-        viewer.toggle_reject()
+        viewer.toggle_reject()                    # ...and vice versa
         assert viewer.photo.flag == "reject"
 
-    def test_buttons_show_toggled_state(self, viewer):
-        viewer.toggle_pick()
+        viewer.toggle_pick()                      # buttons show toggled state
         viewer._show(keep_crop=True)
         assert viewer.toolbar.pick_btn.cget("style") == "Accent.TButton"
         assert viewer.toolbar.reject_btn.cget("style") == "TButton"
@@ -66,8 +79,7 @@ class TestFlagToggles:
         viewer._show(keep_crop=True)
         assert viewer.toolbar.pick_btn.cget("style") == "TButton"
 
-    def test_info_label_shows_capital_flag(self, viewer):
-        viewer.set_flag("reject")
+        viewer.set_flag("reject")                 # info label spells it out
         text = viewer.toolbar.info.cget("text")
         assert "REJECT" in text
         assert viewer.photo.name in text
@@ -75,51 +87,38 @@ class TestFlagToggles:
 
 @requires_display
 class TestZoom:
-    def test_zoom_in_out_clamped_to_fit(self, viewer):
+    def test_zoom_wheel_pan_and_reset(self, viewer):
+        class Ev:
+            x = 10
+            y = 10
+            delta = 120
+
         viewer._show()
-        viewer.view.zoom_by(1.25)
+        viewer.view.zoom_by(1.25)                 # in, then out
         assert viewer.view.zoom == 1.25
         viewer.view.zoom_by(1 / 1.25)
         assert viewer.view.zoom == 1.0
-        viewer.view.zoom_by(1 / 1.25)   # cannot go below fit
+        viewer.view.zoom_by(1 / 1.25)              # cannot go below fit
         assert viewer.view.zoom == 1.0
 
-    def test_wheel_zooms(self, viewer):
-        class Ev:
-            delta = 120
-            x = 10
-            y = 10
-        viewer._show()
-        viewer._on_wheel(Ev())
-        assert viewer.view.zoom == 1.25
-
-    def test_wheel_zoom_out(self, viewer):
-        class Ev:
-            delta = -120
-            x = 10
-            y = 10
-        viewer._show()
-        viewer.view.zoom_by(1.25)
-        viewer._on_wheel(Ev())
-        assert viewer.view.zoom == 1.0
-
-    def test_pan_moves_and_clamps(self, viewer):
-        viewer._show()
-        viewer.view.zoom_by(1.25)               # image now larger than the window
+        viewer.view.zoom_by(1.25)                  # image larger than window
         viewer._show(keep_crop=True)
         old = viewer.view.img_box
-        viewer.view.pan_by(-5, -5)
-        assert viewer.view.img_box[0] == old[0] - 5      # within bounds: exact shift
+        viewer.view.pan_by(-5, -5)                 # within bounds: exact shift
+        assert viewer.view.img_box[0] == old[0] - 5
         dw = old[2] - old[0]
-        viewer.view.pan_by(-10 ** 6, -10 ** 6)          # way out: clamped
+        viewer.view.pan_by(-10 ** 6, -10 ** 6)     # way out: clamped
         assert viewer.view.img_box[0] == viewer.view.canvas.winfo_width() - dw
 
-    def test_zoom_resets_on_navigate(self, viewer):
-        viewer._show()
-        viewer.view.zoom_by(1.25)
-        viewer.navigate(1)
+        viewer.navigate(1)                         # navigation resets the view
         assert viewer.view.zoom == 1.0
         assert (viewer.view.pan_x, viewer.view.pan_y) == (0, 0)
+
+        viewer._on_wheel(Ev())                     # wheel zooms in and out
+        assert viewer.view.zoom == 1.25
+        Ev.delta = -120
+        viewer._on_wheel(Ev())
+        assert viewer.view.zoom == 1.0
 
 
 @requires_display
@@ -150,47 +149,37 @@ class TestShowOriginal:
 
 @requires_display
 class TestViewerCrop:
-    def test_crop_apply_persists(self, viewer, photo_dir):
+    def test_crop_apply_esc_reject_clear_rotate(self, viewer, photo_dir):
         photo = viewer.photos[0]
-        viewer.toggle_crop()
+        stored = lambda: load_photo(photo_dir / photo.name)
+
+        viewer.toggle_crop()                       # apply persists
         viewer.draft = [0.1, 0.1, 0.6, 0.7]
         viewer.apply_crop()
-        stored = load_photo(photo_dir / photo.name)
-        assert stored.crop == (0.1, 0.1, 0.6, 0.7)
+        assert stored().crop == (0.1, 0.1, 0.6, 0.7)
         assert viewer.crop_mode is False
 
-    def test_esc_exits_crop_without_applying(self, viewer, photo_dir):
-        photo = viewer.photos[0]
-        viewer.toggle_crop()
+        viewer.toggle_crop()                       # Esc leaves the crop as-is
         viewer.draft = [0.1, 0.1, 0.5, 0.5]
         viewer._exit_crop()
-        assert load_photo(photo_dir / photo.name).crop is None
+        assert stored().crop == (0.1, 0.1, 0.6, 0.7)
 
-    def test_tiny_crop_is_rejected(self, viewer, photo_dir):
-        photo = viewer.photos[0]
-        viewer.toggle_crop()
+        viewer.toggle_crop()                        # a tiny crop is rejected
         viewer.draft = [0.4, 0.4, 0.41, 0.45]
         viewer.apply_crop()
-        assert load_photo(photo_dir / photo.name).crop is None
+        assert stored().crop == (0.1, 0.1, 0.6, 0.7)
 
-    def test_clear_crop(self, viewer, photo_dir):
-        photo = viewer.photos[0]
-        viewer.toggle_crop()
-        viewer.draft = [0.1, 0.1, 0.9, 0.9]
-        viewer.apply_crop()
-        viewer.clear_crop()
-        assert load_photo(photo_dir / photo.name).crop is None
+        viewer.clear_crop()                        # clear resets to nothing
+        assert stored().crop is None
 
-    def test_rotate_remaps_crop(self, viewer, photo_dir):
-        photo = viewer.photos[0]
-        viewer.toggle_crop()
+        viewer.toggle_crop()                        # rotate remaps the crop
         viewer.draft = [0.1, 0.2, 0.8, 0.9]
         viewer.apply_crop()
         viewer.rotate(90)
-        stored = load_photo(photo_dir / photo.name)
-        assert stored.rotation == 90
+        after = stored()
+        assert after.rotation == 90
         assert all(abs(a - b) < 1e-9 for a, b in
-                   zip(stored.crop, (1 - 0.9, 0.1, 1 - 0.2, 0.8)))
+                   zip(after.crop, (1 - 0.9, 0.1, 1 - 0.2, 0.8)))
 
 
 @requires_display
@@ -200,135 +189,108 @@ class TestCropToolbar:
         bw, bh = viewer.view.base.size
         return (x1 - x0) * bw / ((y1 - y0) * bh)
 
-    def test_bar_shown_only_in_crop_mode(self, viewer):
-        viewer.update()
+    def test_bar_layout(self, viewer):
+        viewer.update()                            # bar only in crop mode
         assert not viewer.crop_toolbar.frame.winfo_ismapped()
         viewer.toggle_crop()
         viewer.update()
         assert viewer.crop_toolbar.frame.winfo_ismapped()
-        viewer._exit_crop()
-        viewer.update()
-        assert not viewer.crop_toolbar.frame.winfo_ismapped()
-
-    def test_bar_sits_above_main_toolbar(self, viewer):
-        viewer.toggle_crop()
-        viewer.update()
-        assert viewer.crop_toolbar.frame.winfo_rooty() < viewer.toolbar.frame.winfo_rooty()
-
-    def test_apply_and_clear_live_in_crop_bar(self, viewer):
-        viewer.toggle_crop()
+        assert viewer.crop_toolbar.frame.winfo_rooty() \
+            < viewer.toolbar.frame.winfo_rooty()   # above the main toolbar
         labels = [str(w.cget("text")) for w in viewer.crop_toolbar.frame.winfo_children()
                   if w.winfo_class() == "TButton"]
         assert "Apply crop" in labels
         assert "Clear crop" in labels
+        viewer._exit_crop()
+        viewer.update()
+        assert not viewer.crop_toolbar.frame.winfo_ismapped()
 
-    def test_ratio_selection_reshapes_draft(self, viewer):
+    def test_ratio_constraints(self, viewer, photo_dir):
         viewer._show()
         viewer.toggle_crop()
-        viewer.set_ratio("4:3")
+
+        viewer.set_ratio("4:3")                    # ratio reshapes the draft
         assert viewer.crop.ratio.label == "4:3"
         assert abs(self._pixel_ratio(viewer) - 4 / 3) < 0.01
-        assert viewer.crop_toolbar.ratio_buttons["4:3"].cget("style") == "Accent.TButton"
+        assert viewer.crop_toolbar.ratio_buttons["4:3"].cget("style") \
+            == "Accent.TButton"
 
-    def test_ratio_toggle_returns_to_free_crop(self, viewer):
-        viewer._show()
-        viewer.toggle_crop()
-        viewer.set_ratio("16:9")
+        viewer.set_ratio("16:9")                   # toggling off returns to free
         viewer.set_ratio("16:9")
         assert viewer.crop.ratio.label is None
         assert viewer.crop_toolbar.ratio_buttons["16:9"].cget("style") == "TButton"
 
-    def test_original_ratio_matches_image_aspect(self, viewer):
-        viewer._show()
-        viewer.toggle_crop()
-        viewer.set_ratio("original")
+        viewer.set_ratio("original")              # original matches the aspect
         bw, bh = viewer.view.base.size
         assert abs(self._pixel_ratio(viewer) - bw / bh) < 0.01
 
-    def test_orientation_swap_flips_ratio(self, viewer):
-        viewer._show()
-        viewer.toggle_crop()
-        viewer.set_ratio("4:3")
+        viewer.set_ratio("4:3")                   # orientation swap flips it
         viewer.swap_orientation()
         assert viewer.crop.ratio.transposed is True
         assert abs(self._pixel_ratio(viewer) - 3 / 4) < 0.01
-        assert viewer.crop_toolbar.orientation_btn.cget("style") == "Accent.TButton"
+        assert viewer.crop_toolbar.orientation_btn.cget("style") \
+            == "Accent.TButton"
         assert "3:4" in viewer.toolbar.info.cget("text")
 
-    def test_swap_without_ratio_adopts_original(self, viewer):
-        viewer._show()
-        viewer.toggle_crop()
-        viewer.swap_orientation()
+        viewer.set_ratio("4:3")                   # swap without a ratio
+        viewer.swap_orientation()                 # adopts the original aspect
         assert viewer.crop.ratio.label == "original"
-        bw, bh = viewer.view.base.size
         assert abs(self._pixel_ratio(viewer) - bh / bw) < 0.01
 
-    def test_edge_drag_keeps_ratio(self, viewer):
-        viewer._show()
-        viewer.toggle_crop()
-        viewer.set_ratio("1:1")
+        viewer.set_ratio("1:1")                   # edge drag keeps the ratio
         ox, oy, ox2, oy2 = viewer.view.img_box
-        dw, dh = ox2 - ox, oy2 - oy
         viewer.crop.start_drag("e", 0.5, 0.5)
-        viewer.crop.motion(0.9, 0.6, viewer.view.size)      # rel coords
+        viewer.crop.motion(0.9, 0.6, viewer.view.size)   # rel coords
         x0, y0, x1, y1 = viewer.draft
-        bw, bh = viewer.view.base.size
-        assert abs((x1 - x0) * bw - (y1 - y0) * bh) < 2      # square in pixels
+        assert abs((x1 - x0) * bw - (y1 - y0) * bh) < 2  # square in pixels
 
-    def test_new_rect_keeps_ratio(self, viewer):
-        viewer._show()
-        viewer.toggle_crop()
-        viewer.set_ratio("16:9")
+        viewer.set_ratio("16:9")                  # a fresh rect keeps it too
         rect = viewer.crop.new_rect(0.2, 0.2, 0.8, 0.8, viewer.view.size)
-        bw, bh = viewer.view.base.size
         w = (rect[2] - rect[0]) * bw
         h = (rect[3] - rect[1]) * bh
         assert abs(w / h - 16 / 9) < 0.01
 
-    def test_ratio_crop_applies(self, viewer, photo_dir):
-        photo = viewer.photos[0]
-        viewer._show()
-        viewer.toggle_crop()
-        viewer.set_ratio("4:3")
+        viewer._exit_crop()                       # a fresh session seeds the
+        viewer.crop.draft = None                  # default draft, like the
+        viewer.toggle_crop()                      # original single-shot test
+        viewer.set_ratio("4:3")                  # a ratio crop applies
         draft = tuple(viewer.draft)
         viewer.apply_crop()
-        stored = load_photo(photo_dir / photo.name)
+        stored = load_photo(photo_dir / viewer.photo.name)
         assert stored.crop is not None
-        assert all(abs(a - b) < 1e-9 for a, b in zip(stored.crop, draft))
+        # save_photo rounds crop values to 6 decimals in the sidecar
+        assert all(abs(a - b) < 1e-6 for a, b in zip(stored.crop, draft))
         assert viewer.crop_mode is False
 
 
 @requires_display
 class TestViewerNavigation:
-    def test_navigate_wraps(self, viewer):
-        viewer.navigate(-1)  # wraps to last
+    def test_navigate_flags_rotate(self, viewer, photo_dir):
+        viewer.navigate(-1)                        # wraps to last...
         assert viewer.index == len(viewer.photos) - 1
-        viewer.navigate(1)   # wraps to first
+        viewer.navigate(1)                         # ...and back to first
         assert viewer.index == 0
 
-    def test_flags_persist(self, viewer, photo_dir):
+        name = viewer.photo.name                   # flags persist
         viewer.set_flag("reject")
-        assert load_photo(photo_dir / viewer.photo.name).flag == "reject"
+        assert load_photo(photo_dir / name).flag == "reject"
         viewer.set_flag(None)
-        assert load_photo(photo_dir / viewer.photo.name).flag is None
+        assert load_photo(photo_dir / name).flag is None
 
-    def test_rotate_persists(self, viewer, photo_dir):
-        name = viewer.photo.name
-        viewer.rotate(90)
+        viewer.rotate(90)                          # rotation persists
         assert load_photo(photo_dir / name).rotation == 90
 
 
 @requires_display
 class TestViewerRemoveCurrent:
-    def test_clamps_index_when_deleting_last(self, viewer):
-        viewer.navigate(len(viewer.photos) - 1)
+    def test_remove_clamps_and_can_empty(self, viewer):
+        viewer.navigate(len(viewer.photos) - 1)    # deleting the last clamps
         victim = viewer.photo
         viewer.remove_current()
         assert victim not in viewer.photos
         assert viewer.index == len(viewer.photos) - 1
 
-    def test_can_empty_the_whole_list(self, viewer):
-        while viewer.photos:
+        while viewer.photos:                       # the whole list can go
             viewer.remove_current()
         assert viewer.photos == []
         assert viewer.index == 0
@@ -354,63 +316,68 @@ class TestViewerRemoveCurrent:
 
 @requires_display
 class TestEnhancePane:
-    def test_toggle_shows_and_hides_pane(self, viewer):
-        viewer.toggle_enhance()
+    def test_pane_toggle_sliders_and_persistence(self, viewer, photo_dir):
+        from photofx.lib.catalog import EDIT_KEYS
+
+        viewer.toggle_enhance()                    # pane shows and hides
         assert viewer.enhance_visible
         assert viewer.enhance_pane.frame.winfo_manager() == "pack"
-        viewer.toggle_enhance()
-        assert not viewer.enhance_visible
-        assert viewer.enhance_pane.frame.winfo_manager() == ""
-
-    def test_all_sliders_are_in_the_pane(self, viewer):
-        from photofx.lib.catalog import EDIT_KEYS
         assert set(viewer.enhance_pane.scales) == set(EDIT_KEYS)
-
-    def test_pane_sliders_start_at_zero(self, viewer):
-        viewer.toggle_enhance()
         for scale in viewer.enhance_pane.scales.values():
-            assert float(scale.get()) == 0.0
+            assert float(scale.get()) == 0.0        # sliders start at zero
 
-    def test_slider_drag_previews_and_release_persists(self, viewer, photo_dir):
-        viewer.toggle_enhance()
         name = viewer.photo.name
-        viewer.enhance_pane.scales["exposure"].set(0.5)   # fires live_enhance
+        viewer.enhance_pane.scales["exposure"].set(0.5)   # drag previews
         assert viewer._live_edits is not None
-        viewer._show(keep_crop=True)                      # what the debounce runs
+        viewer._show(keep_crop=True)
         assert abs(viewer.view.edits["exposure"] - 0.5) < 1e-9
-        assert viewer.photo.edits == {}                   # not stored while dragging
-        viewer.commit_enhance()                           # what release runs
+        assert viewer.photo.edits == {}            # not stored while dragging
+        viewer.commit_enhance()                    # release persists
         assert abs(viewer.photo.edits["exposure"] - 0.5) < 1e-9
         assert load_photo(photo_dir / name).edits["exposure"] == 0.5
+        viewer.enhance_pane.scales["exposure"].set(0)    # back to no edits
+        viewer.commit_enhance()
+        assert viewer.photo.edits == {}
 
-    def test_zero_slider_position_is_not_stored(self, viewer):
-        viewer.toggle_enhance()
-        viewer.enhance_pane.scales["contrast"].set(25)
+        viewer.enhance_pane.scales["contrast"].set(25)   # zero is not stored
         viewer.commit_enhance()
         assert viewer.photo.edits == {"contrast": 25.0}
         viewer.enhance_pane.scales["contrast"].set(0)
         viewer.commit_enhance()
         assert viewer.photo.edits == {}
 
-    def test_auto_sets_edits_from_the_image(self, viewer, photo_dir):
+        viewer.enhance_pane.scales["tint"].set(-15)     # navigation resyncs
+        viewer.commit_enhance()
+        viewer.navigate(1)                         # photo without edits
+        assert viewer.photo.edits == {}
+        for scale in viewer.enhance_pane.scales.values():
+            assert float(scale.get()) == 0.0
+        viewer.navigate(-1)                       # back to the edited one
+        assert abs(float(viewer.enhance_pane.scales["tint"].get()) + 15) < 1e-9
+
+        viewer.enhance_pane.scales["exposure"].set(1.0)  # closing keeps edits
+        viewer.commit_enhance()
+        viewer.toggle_enhance()                    # close
+        assert viewer.photo.edits                  # the earlier edit persists
+        assert viewer._live_edits is None
+        assert not viewer.enhance_visible          # and the pane is hidden
+        assert viewer.enhance_pane.frame.winfo_manager() == ""
+
+    def test_auto_and_reset(self, viewer, photo_dir):
         name = viewer.photo.name
         viewer.toggle_enhance()
-        viewer.auto_enhance()
-        assert viewer.photo.edits            # something was suggested
-        assert viewer._live_edits is None    # no dangling drag state
+        viewer.auto_enhance()                      # Auto suggests from pixels
+        assert viewer.photo.edits                  # something was suggested
+        assert viewer._live_edits is None          # no dangling drag state
         stored = load_photo(photo_dir / name).edits
         assert stored == viewer.photo.edits
-        # the pane sliders follow the suggestion
         for key, scale in viewer.enhance_pane.scales.items():
             assert abs(float(scale.get()) - stored.get(key, 0.0)) < 1e-9
 
-    def test_reset_clears_edits(self, viewer, photo_dir):
-        name = viewer.photo.name
-        viewer.toggle_enhance()
         viewer.enhance_pane.scales["saturation"].set(40)
         viewer.commit_enhance()
         assert viewer.photo.edits
-        viewer.reset_enhance()
+        viewer.reset_enhance()                    # Reset clears everything
         assert viewer.photo.edits == {}
         assert load_photo(photo_dir / name).edits == {}
 
@@ -418,37 +385,13 @@ class TestEnhancePane:
         viewer.toggle_enhance()
         viewer.enhance_pane.scales["temp"].set(30)
         viewer.commit_enhance()
+        assert "[edited]" in viewer.toolbar.info.cget("text")
         viewer.toggle_original()
         viewer._show(keep_crop=True)
         assert viewer.view.edits == {}
         viewer.toggle_original()
         viewer._show(keep_crop=True)
         assert viewer.view.edits == {"temp": 30.0}
-
-    def test_info_line_marks_edited_photos(self, viewer):
-        viewer.toggle_enhance()
-        viewer.enhance_pane.scales["contrast"].set(10)
-        viewer.commit_enhance()
-        assert "[edited]" in viewer.toolbar.info.cget("text")
-
-    def test_navigating_resyncs_sliders(self, viewer):
-        viewer.toggle_enhance()
-        viewer.enhance_pane.scales["tint"].set(-15)
-        viewer.commit_enhance()
-        viewer.navigate(1)                     # photo without edits
-        assert viewer.photo.edits == {}
-        for scale in viewer.enhance_pane.scales.values():
-            assert float(scale.get()) == 0.0
-        viewer.navigate(-1)                    # back to the edited one
-        assert abs(float(viewer.enhance_pane.scales["tint"].get()) + 15) < 1e-9
-
-    def test_pane_does_not_commit_while_closed(self, viewer):
-        viewer.toggle_enhance()
-        viewer.enhance_pane.scales["exposure"].set(1.0)
-        viewer.commit_enhance()
-        viewer.toggle_enhance()                 # close
-        assert viewer.photo.edits              # the earlier edit persists
-        assert viewer._live_edits is None
 
     def test_pane_visibility_is_remembered(self, photo_dir):
         import tkinter as tk
@@ -488,85 +431,61 @@ class TestFiltersPane:
                         texts.append(str(widget.cget("text")))
         return texts
 
-    def test_toggle_shows_and_hides_pane(self, viewer):
-        viewer.toggle_filters()
+    def test_looks_preview_store_and_clear(self, viewer, photo_dir):
+        from photofx.lib.looks import LOOKS
+
+        name = viewer.photo.name
+        viewer.toggle_filters()                    # pane shows and hides
         assert viewer.filter_visible
         assert viewer.filters_pane.frame.winfo_manager() == "pack"
-        viewer.toggle_filters()
-        assert not viewer.filter_visible
-        assert viewer.filters_pane.frame.winfo_manager() == ""
+        assert self._captions(viewer)[0] == "Original"    # tile order
+        assert self._captions(viewer)[1:] == list(LOOKS.values())
 
-    def test_filters_button_shows_toggled_state(self, viewer):
-        viewer.toggle_filters()
+        viewer.live_filter("noir")                 # hover previews, no store
         viewer._show(keep_crop=True)
-        assert viewer.toolbar.filters_btn.cget("style") == "Accent.TButton"
-        viewer.toggle_filters()
+        assert viewer.view.look == "noir"
+        assert viewer.photo.filter is None         # preview only
+        assert load_photo(photo_dir / name).filter is None
+        viewer.cancel_filter()
         viewer._show(keep_crop=True)
-        assert viewer.toolbar.filters_btn.cget("style") == "TButton"
+        assert viewer.view.look is None            # back to the stored look
 
-    def test_pane_has_original_plus_every_look(self, viewer):
-        from photofx.lib.looks import LOOKS
-        viewer.toggle_filters()
-        captions = self._captions(viewer)
-        assert captions[0] == "Original"
-        assert captions[1:] == list(LOOKS.values())
-
-    def test_click_stores_the_look(self, viewer, photo_dir):
-        name = viewer.photo.name
-        viewer.toggle_filters()
-        viewer.commit_filter("sepia")
+        viewer.commit_filter("sepia")              # a click stores the look
         assert viewer.photo.filter == "sepia"
-        assert viewer.view.look == "sepia"          # rendered right away
+        assert viewer.view.look == "sepia"         # rendered right away
         assert load_photo(photo_dir / name).filter == "sepia"
 
-    def test_original_tile_clears_the_look(self, viewer, photo_dir):
-        name = viewer.photo.name
-        viewer.commit_filter("mono")
-        assert viewer.photo.filter == "mono"
-        viewer.commit_filter("")
+        viewer.commit_filter("mono")               # hovering Original previews
+        viewer.live_filter("")                     # no look, but keeps mono
+        viewer._show(keep_crop=True)
+        assert viewer.view.look is None
+        assert viewer.photo.filter == "mono"       # not cleared by the hover
+
+        viewer.commit_filter("")                   # the Original tile clears
         assert viewer.photo.filter is None
         assert load_photo(photo_dir / name).filter is None
 
-    def test_hover_previews_without_storing(self, viewer, photo_dir):
+        viewer.toggle_filters()                    # button toggled state
+        viewer._show(keep_crop=True)
+        assert viewer.toolbar.filters_btn.cget("style") == "TButton"
         viewer.toggle_filters()
-        viewer.live_filter("noir")
         viewer._show(keep_crop=True)
-        assert viewer.view.look == "noir"
-        assert viewer.photo.filter is None          # preview only
-        assert load_photo(photo_dir / viewer.photo.name).filter is None
-        viewer.cancel_filter()
-        viewer._show(keep_crop=True)
-        assert viewer.view.look is None             # back to the stored look
+        assert viewer.toolbar.filters_btn.cget("style") == "Accent.TButton"
 
-    def test_hover_original_previews_no_look(self, viewer):
-        viewer.commit_filter("mono")
-        viewer.live_filter("")                      # the Original tile
-        viewer._show(keep_crop=True)
-        assert viewer.view.look is None
-        assert viewer.photo.filter == "mono"        # not cleared by the hover
-
-    def test_show_original_ignores_the_look(self, viewer):
-        viewer.commit_filter("mono")
-        viewer.toggle_original()
+        viewer.toggle_original()                   # Original ignores the look
         viewer._show(keep_crop=True)
         assert viewer.view.look is None
         assert viewer.view.edits == {}
+        viewer.toggle_original()
 
-    def test_info_line_marks_filtered_photos(self, viewer):
-        viewer.commit_filter("fade")
+        viewer.commit_filter("fade")               # info line marks it
         assert "[edited]" in viewer.toolbar.info.cget("text")
 
-    def test_pane_follows_navigation(self, viewer):
-        from photofx.lib.looks import LOOKS
-        viewer.toggle_filters()
+        viewer.navigate(1)                         # pane follows navigation
         assert len(self._captions(viewer)) == len(LOOKS) + 1
-        viewer.navigate(1)
-        assert len(self._captions(viewer)) == len(LOOKS) + 1
-        assert viewer.view.look is None             # the new photo is unfiltered
+        assert viewer.view.look is None           # the new photo is unfiltered
 
-    def test_pane_empty_when_no_photo_left(self, viewer):
-        viewer.toggle_filters()
-        while viewer.photos:
+        while viewer.photos:                       # pane empties with the list
             viewer.remove_current()
         viewer._photo_changed()
         assert self._captions(viewer) == []
@@ -610,21 +529,30 @@ class TestInfoPane:
                 texts.append(str(child.cget("text")))
         return texts
 
-    def test_toggle_shows_and_hides_pane(self, viewer):
-        viewer.toggle_info()
+    def test_pane_toggle_and_navigation(self, viewer):
+        viewer.toggle_info()                      # pane shows and hides
         assert viewer.info_visible
         assert viewer.info_pane.frame.winfo_manager() == "pack"
         viewer.toggle_info()
         assert not viewer.info_visible
         assert viewer.info_pane.frame.winfo_manager() == ""
 
-    def test_info_button_shows_toggled_state(self, viewer):
-        viewer.toggle_info()
+        viewer.toggle_info()                      # button toggled state
         viewer._show(keep_crop=True)
         assert viewer.toolbar.info_btn.cget("style") == "Accent.TButton"
         viewer.toggle_info()
         viewer._show(keep_crop=True)
         assert viewer.toolbar.info_btn.cget("style") == "TButton"
+
+        viewer.toggle_info()                      # pane follows navigation
+        assert viewer.photos[0].name in self._texts(viewer)
+        viewer.navigate(1)
+        assert viewer.photos[1].name in self._texts(viewer)
+
+        while viewer.photos:                      # pane empties with the list
+            viewer.remove_current()
+        viewer._photo_changed()
+        assert self._texts(viewer) == []
 
     def test_pane_shows_file_and_camera_info(self, tmp_path):
         import tkinter as tk
@@ -649,19 +577,6 @@ class TestInfoPane:
         finally:
             window.destroy()
             root.destroy()
-
-    def test_pane_follows_navigation(self, viewer):
-        viewer.toggle_info()
-        assert viewer.photos[0].name in self._texts(viewer)
-        viewer.navigate(1)
-        assert viewer.photos[1].name in self._texts(viewer)
-
-    def test_pane_empty_when_no_photo_left(self, viewer):
-        viewer.toggle_info()
-        while viewer.photos:
-            viewer.remove_current()
-        viewer._photo_changed()
-        assert self._texts(viewer) == []
 
     def test_pane_visibility_is_remembered(self, photo_dir):
         import tkinter as tk
@@ -703,23 +618,20 @@ class TestSidePane:
         assert enhance.winfo_rootx() == info.winfo_rootx()   # same column
         assert enhance.winfo_rooty() < info.winfo_rooty()    # enhance on top
 
-    def test_enhance_stays_on_top_when_info_opened_first(self, viewer):
+        viewer.toggle_info()                    # reopen the other way round:
+        viewer.toggle_enhance()                 # info first, enhance second
         viewer.toggle_info()
         viewer.toggle_enhance()
         viewer.update()
         assert (viewer.enhance_pane.frame.winfo_rooty()
                 < viewer.info_pane.frame.winfo_rooty())
 
-    def test_column_stays_while_one_pane_is_open(self, viewer):
-        viewer.toggle_enhance()
-        viewer.toggle_info()
-        viewer.toggle_enhance()
+        viewer.toggle_enhance()                 # column stays while one is on
         assert viewer.side_pane.winfo_manager() == "pack"   # info still on
         viewer.toggle_info()
         assert viewer.side_pane.winfo_manager() == ""
 
-    def test_single_pane_uses_the_column_too(self, viewer):
-        viewer.toggle_info()
+        viewer.toggle_info()                   # a single pane uses it too
         viewer.update()
         assert viewer.side_pane.winfo_manager() == "pack"
         assert viewer.info_pane.frame.winfo_manager() == "pack"
@@ -735,25 +647,24 @@ class TestViewerExport:
         monkeypatch.setattr(filedialog, "asksaveasfilename",
                             lambda **kwargs: chosen)
 
-    def test_export_writes_the_baked_render(self, viewer, photo_dir, monkeypatch):
+    def test_export_dialogs_and_pixels(self, viewer, photo_dir, monkeypatch):
         from PIL import Image
-        out = photo_dir / "handed_off.jpg"
+        import tkinter.messagebox as mb
+
+        self._dialog(monkeypatch, "")               # cancel writes nothing
+        viewer.export_current()
+        assert not list(photo_dir.glob("*-edit.jpg"))
+
+        out = photo_dir / "handed_off.jpg"          # baked pixels
         self._dialog(monkeypatch, str(out))
-        photo = viewer.photo                    # beach.png: 1000x650
+        photo = viewer.photo                       # beach.png: 1000x650
         photo.crop = (0.25, 0.25, 0.75, 0.75)
         viewer.export_current()
         assert Image.open(out).size == (500, 325)
         assert "Exported" in viewer.toolbar.info.cget("text")
         assert not photo.sidecar.exists()  # export never writes the sidecar
 
-    def test_cancelled_dialog_writes_nothing(self, viewer, photo_dir, monkeypatch):
-        self._dialog(monkeypatch, "")
-        viewer.export_current()
-        assert not list(photo_dir.glob("*-edit.jpg"))
-
-    def test_overwriting_the_original_is_refused(self, viewer, monkeypatch):
-        import tkinter.messagebox as mb
-        errors = []
+        errors = []                                # original overwrite refused
         monkeypatch.setattr(mb, "showerror", lambda *a, **k: errors.append(a))
         self._dialog(monkeypatch, str(viewer.photo.path))
         viewer.export_current()

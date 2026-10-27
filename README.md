@@ -263,7 +263,9 @@ working on:
   (catalog, render, ops, edits, looks, exif, export, update, settings).
 - `-m gui` — the tkinter tests: `test_app.py` (grid app), `test_viewer.py`
   (viewer app), `test_ui.py` (theme/widgets). These need an X display and
-  are skipped automatically when none is available.
+  are skipped automatically when none is available. Window boots are
+  expensive, so they are written as chained scenario tests: one window per
+  test, then a sequence of user actions with assertions along the way.
 - `-m "not slow"` — everything except the subprocess launch smoke tests,
   which sleep a fixed few seconds per boot.
 - Markers compose: `pytest -m "gui and not slow"`, and every group can

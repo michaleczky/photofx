@@ -2,6 +2,11 @@
 
 These run against the real tkinter UI and are skipped automatically when
 no X display is available.
+
+Booting the App is expensive (~1 s each), so each class is written as a
+chained scenario: one App per test, a sequence of user actions with
+assertions along the way. Every step sets up what the next step needs;
+nothing was deleted, only regrouped.
 """
 
 from __future__ import annotations
@@ -79,19 +84,19 @@ class TestFolderMemory:
             app.grid.thumbs.pending.clear()
             app.destroy()
 
-    def test_opening_a_folder_saves_it(self, app, photo_dir, tmp_path):
-        from photofx.lib import settings
-        other = tmp_path / "elsewhere"
-        other.mkdir()
-        app.open_folder(str(other))
-        assert settings.saved_folder() == other
-
-    def test_folder_dialog_opens_at_current_folder(self, app, photo_dir, monkeypatch):
+    def test_folder_dialog_opens_at_current_folder_and_saves(self, app, photo_dir,
+                                                             tmp_path, monkeypatch):
         import tkinter.filedialog as fd
+        from photofx.lib import settings
         seen = {}
         monkeypatch.setattr(fd, "askdirectory", lambda **kw: seen.update(kw) or "")
         app.open_folder()
         assert seen.get("initialdir") == str(photo_dir)
+
+        other = tmp_path / "elsewhere"
+        other.mkdir()
+        app.open_folder(str(other))
+        assert settings.saved_folder() == other
 
     def test_exclude_patterns_hide_matching_photos(self, photo_dir):
         from photofx.app.main import App
@@ -120,8 +125,11 @@ class TestFolderMemory:
 class TestGridCellRendering:
     """Caption centering, thumbnail centering, badge stacking."""
 
-    def test_caption_is_centered(self, app):
+    def test_cells_center_their_content_and_stack_the_badge(self, app, photo_dir):
+        import time
+        from PIL import Image, ImageTk
         from photofx.app.grid import PAD
+
         grid = app.grid
         photo = grid.filtered[0]
         caption = next((i for i in grid.find_all()
@@ -131,36 +139,24 @@ class TestGridCellRendering:
         assert grid.itemcget(caption, "anchor") == "n"
         assert grid.coords(caption)[0] == PAD + grid.thumb_size / 2
 
-    def test_thumbnail_centered_in_cell(self, app):
-        from PIL import Image, ImageTk
-        grid = app.grid
-        photo = grid.filtered[0]     # 800x600 -> thumb 170x127
-        path = str(photo.path)
+        path = str(photo.path)                    # 800x600 -> thumb 170x127
         grid.update_thumbnail(path, ImageTk.PhotoImage(Image.new("RGB", (170, 127))))
         x, y = grid.coords(grid.find_withtag("img:" + path)[0])[:2]
         assert y == 10 + (170 - 127) // 2   # cell origin + vertical centering
         assert x == 10                      # full-width thumb: no horizontal shift
 
-    def test_badge_stays_above_loaded_thumbnail(self, app, photo_dir):
-        from PIL import Image, ImageTk
-        import time
-
-        photo = app.grid.filtered[0]
-        path = str(photo.path)
-        app.grid.select({path})
+        grid.select({path})                      # a flag badge rides on top
         app.flag_selection("pick")
-
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             app.update()
-            if app.grid.find_withtag("img:" + path):
+            if grid.find_withtag("img:" + path):
                 break
             time.sleep(0.02)
-        assert app.grid.find_withtag("img:" + path), "thumbnail never arrived"
-
-        order = app.grid.find_all()
-        img = app.grid.find_withtag("img:" + path)[0]
-        overlays = app.grid.find_withtag("ov:" + path)
+        assert grid.find_withtag("img:" + path), "thumbnail never arrived"
+        order = grid.find_all()
+        img = grid.find_withtag("img:" + path)[0]
+        overlays = grid.find_withtag("ov:" + path)
         assert overlays, "badge overlay items are missing"
         assert all(order.index(i) > order.index(img) for i in overlays), \
             "flag badge is drawn below the thumbnail"
@@ -168,106 +164,102 @@ class TestGridCellRendering:
 
 @requires_display
 class TestFlagToggleButtons:
-    def test_toggle_pick_sets_then_clears(self, app, photo_dir):
+    def test_flag_buttons_toggle_and_mixed_states(self, app, photo_dir):
         photos = app.grid.filtered[:3]
         app.grid.select({str(p.path) for p in photos})
-        app.toggle_pick()
+        app.toggle_pick()                          # pick sets and persists
         assert all(load_photo(photo_dir / p.name).flag == "pick" for p in photos)
         assert app.toolbar.pick_btn.cget("style") == "Accent.TButton"
-        app.toggle_pick()                      # toggling again clears
+        app.toggle_pick()                          # toggling again clears
         assert all(p.flag is None for p in photos)
         assert app.toolbar.pick_btn.cget("style") == "TButton"
 
-    def test_pick_removes_reject(self, app):
-        photos = app.grid.filtered[:2]
-        app.grid.select({str(p.path) for p in photos})
-        app.toggle_reject()
-        assert all(p.flag == "reject" for p in photos)
+        first_two = app.grid.filtered[:2]
+        app.grid.select({str(p.path) for p in first_two})
+        app.toggle_reject()                        # pick removes a reject...
+        assert all(p.flag == "reject" for p in first_two)
         app.toggle_pick()
-        assert all(p.flag == "pick" for p in photos)
+        assert all(p.flag == "pick" for p in first_two)
         assert app.toolbar.reject_btn.cget("style") == "TButton"
 
-    def test_mixed_selection_keeps_button_untoggled(self, app):
-        photos = app.grid.filtered[:2]
-        app.grid.select({str(photos[0].path)})
-        app.flag_selection("pick")                    # only photos[0] is picked
-        app.grid.select({str(photos[1].path)})    # now only the unpicked one
+        app.grid.select({str(p.path) for p in first_two})
+        app.toggle_pick()                          # clear the flags again
+        assert all(p.flag is None for p in first_two)
+
+        app.grid.select({str(photos[0].path)})     # mixed selection stays off
+        app.flag_selection("pick")                 # only photos[0] is picked
+        app.grid.select({str(photos[1].path)})     # now only the unpicked one
         app._update_status()
         assert app.toolbar.pick_btn.cget("style") == "TButton"
-        app.grid.select({str(photos[0].path)})    # the picked one: pressed
+        app.grid.select({str(photos[0].path)})     # the picked one: pressed
         app._update_status()
         assert app.toolbar.pick_btn.cget("style") == "Accent.TButton"
 
 
 @requires_display
 class TestGridSelection:
-    def test_single_click_selects_one(self, app):
-        app.grid.columns = 3
-        click(app.grid, 4)
-        selected = app.grid.selected_photos()
+    def test_click_selects_toggles_ranges_and_moves(self, app):
+        grid = app.grid
+        grid.columns = 3
+
+        click(grid, 4)                              # single click selects one
+        selected = grid.selected_photos()
         assert len(selected) == 1
-        assert selected[0] is app.grid.filtered[4]
+        assert selected[0] is grid.filtered[4]
 
-    def test_ctrl_click_toggles(self, app):
-        app.grid.columns = 3
-        click(app.grid, 0)
-        click(app.grid, 2, state=0x0004)   # ctrl
-        assert len(app.grid.selection.paths) == 2
-        click(app.grid, 0, state=0x0004)   # ctrl again removes
-        assert len(app.grid.selection.paths) == 1
+        click(grid, 0)                              # ctrl toggles
+        click(grid, 2, state=0x0004)
+        assert len(grid.selection.paths) == 2
+        click(grid, 0, state=0x0004)               # ctrl again removes
+        assert len(grid.selection.paths) == 1
 
-    def test_shift_click_selects_range(self, app):
-        app.grid.columns = 3
-        click(app.grid, 1)
-        click(app.grid, 3, state=0x0001)   # shift
-        selected = app.grid.selected_photos()
+        click(grid, 1)                              # shift selects a range
+        click(grid, 3, state=0x0001)
+        selected = grid.selected_photos()
         assert len(selected) == 3
         assert {p.name for p in selected} == set(
-            app.grid.filtered[i].name for i in (1, 2, 3))
+            grid.filtered[i].name for i in (1, 2, 3))
 
-    def test_plain_click_replaces_selection(self, app):
-        app.grid.columns = 3
-        click(app.grid, 0, state=0x0004)
-        click(app.grid, 1, state=0x0004)
-        click(app.grid, 2)                  # no modifier -> replace
-        assert len(app.grid.selection.paths) == 1
+        click(grid, 2)                              # no modifier -> replace
+        assert len(grid.selection.paths) == 1
 
-    def test_click_on_empty_area_clears(self, app):
-        app.grid.columns = 3
-        click(app.grid, 0)
-        app.grid._on_click(FakeEvent(5, 100000, state=0))  # far below grid
-        assert app.grid.selection.paths == set()
+        click(grid, 0)                              # a click on empty area clears
+        grid._on_click(FakeEvent(5, 100000, state=0))   # far below grid
+        assert grid.selection.paths == set()
 
-    def test_select_all_and_clear(self, app):
-        app.grid.select_all()
-        assert len(app.grid.selection.paths) == len(app.grid.filtered)
-        app.grid.clear_selection()
-        assert app.grid.selection.paths == set()
+        grid.select_all()                           # select all / clear
+        assert len(grid.selection.paths) == len(grid.filtered)
+        grid.clear_selection()
+        assert grid.selection.paths == set()
 
-    def test_move_selection_clamps_and_updates_anchor(self, app):
-        app.grid.columns = 3
-        click(app.grid, 0)
-        app.grid.move_selection(1)
-        assert app.grid.selected_photos()[0] is app.grid.filtered[1]
-        app.grid.move_selection(-50)                    # clamps at 0
-        assert app.grid.selected_photos()[0] is app.grid.filtered[0]
-        app.grid.move_selection(500)                    # clamps at end
-        last = len(app.grid.filtered) - 1
-        assert app.grid.selected_photos()[0] is app.grid.filtered[last]
+        click(grid, 0)                              # move clamps and anchors
+        grid.move_selection(1)
+        assert grid.selected_photos()[0] is grid.filtered[1]
+        grid.move_selection(-50)                    # clamps at 0
+        assert grid.selected_photos()[0] is grid.filtered[0]
+        grid.move_selection(500)                    # clamps at end
+        last = len(grid.filtered) - 1
+        assert grid.selected_photos()[0] is grid.filtered[last]
 
-    def test_remove_paths_drops_selection_and_photos(self, app):
-        victim = app.grid.filtered[0]
-        app.grid.select_all()
-        app.grid.remove_paths([str(victim.path)])
-        assert str(victim.path) not in app.grid.selection.paths
-        assert victim not in app.grid.photos
-        assert len(app.grid.filtered) == len(app.all_photos) - 1
+        victim = grid.filtered[0]                   # removal drops both
+        grid.select_all()
+        grid.remove_paths([str(victim.path)])
+        assert str(victim.path) not in grid.selection.paths
+        assert victim not in grid.photos
+        assert len(grid.filtered) == len(app.all_photos) - 1
 
 
 @requires_display
 class TestFilters:
-    def test_flag_filters(self, app):
+    def test_flag_filters_and_all_photos(self, app):
         photos = app.grid.filtered
+        app.toolbar.filter_box.set("Rejected")      # nothing rejected yet
+        app._filter_changed()
+        assert app.grid.filtered == []
+        app.toolbar.filter_box.set("All photos")
+        app._filter_changed()
+        assert len(app.grid.filtered) == len(app.all_photos)
+
         app.grid.select({str(photos[0].path), str(photos[1].path)})
         app.flag_selection("pick")
         app.grid.select({str(photos[2].path)})
@@ -283,48 +275,36 @@ class TestFilters:
             app._filter_changed()
             assert {p.name for p in app.grid.filtered} == expected, name
 
-    def test_all_photos_shows_everything(self, app):
-        app.toolbar.filter_box.set("Rejected")
-        app._filter_changed()
-        assert app.grid.filtered == []
-        app.toolbar.filter_box.set("All photos")
-        app._filter_changed()
-        assert len(app.grid.filtered) == len(app.all_photos)
-
 
 @requires_display
 class TestOperations:
-    def test_flag_selection_persists_sidecars(self, app, photo_dir):
+    def test_flag_rotate_and_delete_persist(self, app, photo_dir, monkeypatch):
+        import tkinter.messagebox
         photos = app.grid.filtered[:3]
         app.grid.select({str(p.path) for p in photos})
-        app.flag_selection("pick")
+        app.flag_selection("pick")                  # flags persist to sidecars
         for p in photos:
             assert load_photo(photo_dir / p.name).flag == "pick"
 
-    def test_rotate_selection_persists(self, app, photo_dir):
-        photos = app.grid.filtered[:2]
-        app.grid.select({str(p.path) for p in photos})
-        app.rotate_selection(90)
-        for p in photos:
+        first_two = app.grid.filtered[:2]
+        app.grid.select({str(p.path) for p in first_two})
+        app.rotate_selection(90)                   # rotation persists
+        for p in first_two:
             assert load_photo(photo_dir / p.name).rotation == 90
 
-    def test_rotate_selection_remaps_crop(self, app, photo_dir):
-        photo = app.grid.filtered[0]
-        photo.crop = (0.1, 0.2, 0.8, 0.9)
+        photo = app.grid.filtered[0]                # rotate remaps the crop
+        photo.crop = (0.1, 0.2, 0.8, 0.9)           # (photo already at 90 deg)
         app.grid.select({str(photo.path)})
         app.rotate_selection(90)
         stored = load_photo(photo_dir / photo.name)
-        assert stored.rotation == 90
+        assert stored.rotation == 180
         assert all(abs(a - b) < 1e-9 for a, b in
                    zip(stored.crop, (0.1, 0.1, 0.8, 0.8)))
 
-    def test_delete_selection_moves_to_trash(self, app, photo_dir, monkeypatch):
-        import tkinter.messagebox
         monkeypatch.setattr(tkinter.messagebox, "askyesno", lambda *a, **k: True)
-        victims = app.grid.filtered[:2]
+        victims = app.grid.filtered[:2]             # delete moves to trash
         app.grid.select({str(p.path) for p in victims})
         app.delete_selection()
-
         trash = photo_dir / ".photofx_trash"
         for p in victims:
             assert (trash / p.name).exists()
@@ -336,16 +316,18 @@ class TestOperations:
 class TestExport:
     """Export selection: every edit baked into a new folder, nothing overwritten."""
 
-    def _pick_folder(self, monkeypatch, folder):
-        from tkinter import filedialog
-        monkeypatch.setattr(filedialog, "askdirectory", lambda **kwargs: str(folder))
-
-    def test_export_selection_writes_edit_files(self, app, photo_dir, monkeypatch, tmp_path):
+    def test_export_cancel_write_and_step_aside(self, app, monkeypatch, tmp_path):
         from PIL import Image
-        out = tmp_path / "exports"
-        out.mkdir()
-        self._pick_folder(monkeypatch, out)
+        from tkinter import filedialog
+        pick_folder = lambda folder: monkeypatch.setattr(
+            filedialog, "askdirectory", lambda **kwargs: folder)
 
+        pick_folder("")                           # cancelled: nothing written
+        app.grid.select({str(app.grid.filtered[0].path)})
+        app.export_selection()
+        assert not list(tmp_path.rglob("*-edit.jpg"))
+
+        pick_folder(str(tmp_path))                # edits baked in, nothing lost
         photos = {p.name: p for p in app.grid.filtered}
         first = photos["IMG_0001.jpg"]
         second = photos["IMG_0002.jpg"]
@@ -353,36 +335,22 @@ class TestExport:
         second.rotation = 90                     # 600x800 -> 800x600
         app.grid.select({str(first.path), str(second.path)})
         app.export_selection()
-
-        assert Image.open(out / "IMG_0001-edit.jpg").size == (400, 300)
-        assert Image.open(out / "IMG_0002-edit.jpg").size == (800, 600)
+        assert Image.open(tmp_path / "IMG_0001-edit.jpg").size == (400, 300)
+        assert Image.open(tmp_path / "IMG_0002-edit.jpg").size == (800, 600)
         assert first.path.exists() and second.path.exists()  # originals kept
         assert "Exported 2" in app.statusbar.label.cget("text")
 
-    def test_second_export_steps_aside_not_over(self, app, monkeypatch, tmp_path):
-        from PIL import Image
-        out = tmp_path / "exports"
-        out.mkdir()
-        self._pick_folder(monkeypatch, out)
-        photo = next(p for p in app.grid.filtered if p.name == "IMG_0001.jpg")
-        app.grid.select({str(photo.path)})
-
+        app.grid.select({str(first.path)})      # second export steps aside
         app.export_selection()
-        first = Image.open(out / "IMG_0001-edit.jpg")
+        first_img = Image.open(tmp_path / "IMG_0001-edit.jpg")
         app.export_selection()
-        assert (out / "IMG_0001-edit-1.jpg").exists()
-        assert Image.open(out / "IMG_0001-edit.jpg").size == first.size
-
-    def test_cancelled_dialog_exports_nothing(self, app, monkeypatch, tmp_path):
-        self._pick_folder(monkeypatch, "")
-        app.grid.select({str(app.grid.filtered[0].path)})
-        app.export_selection()
-        assert not list(tmp_path.rglob("*-edit.jpg"))
+        assert (tmp_path / "IMG_0001-edit-1.jpg").exists()
+        assert Image.open(tmp_path / "IMG_0001-edit.jpg").size == first_img.size
 
 
 @requires_display
 class TestKeyboardGuard:
-    def test_typing_guard_classifies_focus(self, app, monkeypatch):
+    def test_typing_guard_and_shortcuts(self, app, monkeypatch):
         monkeypatch.setattr(app, "focus_get", lambda: None)
         assert app._typing() is False          # grid/nowhere -> shortcuts fire
         monkeypatch.setattr(app, "focus_get", lambda: app.grid)
@@ -390,20 +358,15 @@ class TestKeyboardGuard:
         monkeypatch.setattr(app, "focus_get", lambda: app.toolbar.filter_box)
         assert app._typing() is True           # combobox -> shortcuts suppressed
 
-    def test_single_keys_ignored_in_combobox(self, app, monkeypatch):
-        app.grid.select_all()
+        app.grid.select_all()                 # single keys ignored in combobox
         app.flag_selection(None)
-        monkeypatch.setattr(app, "focus_get", lambda: app.toolbar.filter_box)
         app._key_actions["p"]()
         app.update()
         assert all(p.flag is None for p in app.grid.selected_photos()), \
             "P must not flag while the filter box has focus"
 
-    def test_single_keys_work_when_grid_focused(self, app, monkeypatch):
-        app.grid.select_all()
-        app.flag_selection(None)
         monkeypatch.setattr(app, "focus_get", lambda: None)
-        app._key_actions["p"]()
+        app._key_actions["p"]()               # they work when grid focused
         app.update()
         assert all(p.flag == "pick" for p in app.grid.selected_photos())
 
@@ -420,49 +383,41 @@ class TestThumbnailWorker:
             time.sleep(0.02)
         return False
 
-    def test_worker_populates_disk_cache_and_grid(self, app, photo_dir):
+    def test_worker_caches_refilters_and_purges(self, app, photo_dir, monkeypatch):
+        import tkinter.messagebox
+        from photofx.lib.render import DiskThumbCache
+
         cache_dir = photo_dir / ".photofx_cache" / "thumbs"
         assert self._wait_for(app, lambda: len(list(cache_dir.glob("*.jpg"))) >= 6)
         assert self._wait_for(app, lambda: len(app.grid.tk_images) >= 6)
-        # every visible cell now shows a real image item
-        for photo in app.grid.filtered:
+        for photo in app.grid.filtered:      # every visible cell shows a real image
             assert app.grid.find_withtag("img:" + str(photo.path))
 
-    def test_worker_uses_cache_on_refilter(self, app, photo_dir):
-        self._wait_for(app, lambda: len(app.grid.tk_images) >= 6)
-        before = len(app.grid.tk_images)
+        before = len(app.grid.tk_images)     # refiltering serves from cache
         app.grid.select_all()
-        app.flag_selection("pick")          # forces badge redraw + refresh_cells
+        app.flag_selection("pick")           # forces badge redraw + refresh_cells
         app.toolbar.filter_box.set("Picks")
         app._filter_changed()
         assert self._wait_for(app, lambda: len(app.grid.tk_images) == 6)
-        assert before == 6  # nothing was lost by the filter round-trip
+        assert before == 6                   # nothing was lost by the round-trip
 
-    def test_purge_on_delete(self, app, photo_dir, monkeypatch):
-        import tkinter.messagebox
         monkeypatch.setattr(tkinter.messagebox, "askyesno", lambda *a, **k: True)
-        cache_dir = photo_dir / ".photofx_cache" / "thumbs"
-        assert self._wait_for(app, lambda: len(list(cache_dir.glob("*.jpg"))) >= 6)
-        victim = app.grid.filtered[0]
+        victim = app.grid.filtered[0]        # delete purges only the victim
         app.grid.select({str(victim.path)})
         app.delete_selection()
         remaining = list(cache_dir.glob("*.jpg"))
-        assert len(remaining) == 5  # only the victim's thumbnails were purged
-        # the victim's cache entry is really gone
-        from photofx.lib.render import DiskThumbCache
+        assert len(remaining) == 5
         assert DiskThumbCache(photo_dir).get(victim, app.grid.thumb_size) is None
 
 
 @requires_display
 class TestIcons:
-    def test_all_toolbar_icons_load(self, app):
+    def test_toolbar_icons_load_and_missing_is_none(self, app):
         for name in ("folder", "rotate", "prev", "next", "zoom-in", "zoom-out",
                      "crop", "star", "close", "trash"):
             photo_img = icons.load(name)
             assert photo_img is not None, f"missing icon: {name}"
             assert photo_img.width() <= 32
-
-    def test_missing_icon_returns_none(self, app):
         assert icons.load("does-not-exist") is None
 
 
@@ -470,7 +425,9 @@ class TestIcons:
 class TestEmbeddedViewer:
     """The grid app launching the viewer window over its current selection."""
 
-    def test_open_viewer_and_apply_crop(self, app, photo_dir):
+    def test_viewer_crop_persists_and_delete_updates_grid(self, app, photo_dir,
+                                                           monkeypatch):
+        import tkinter.messagebox
         photo = app.grid.filtered[0]
         app.open_viewer(photo)
         viewer = app.viewer
@@ -480,15 +437,8 @@ class TestEmbeddedViewer:
         viewer.apply_crop()
         stored = load_photo(photo_dir / photo.name)
         assert stored.crop == (0.1, 0.1, 0.6, 0.7)
-        viewer.destroy()
 
-    def test_viewer_delete_updates_grid(self, app, photo_dir, monkeypatch):
-        import tkinter.messagebox
         monkeypatch.setattr(tkinter.messagebox, "askyesno", lambda *a, **k: True)
-        photo = app.grid.filtered[0]
-        app.open_viewer(photo)
-        viewer = app.viewer
-        viewer.update_idletasks()
         viewer.delete_current()
         assert not photo.path.exists()
         assert (photo_dir / ".photofx_trash" / photo.name).exists()
