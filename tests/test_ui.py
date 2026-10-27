@@ -15,6 +15,8 @@ from photofx.lib import ui  # noqa: E402
 
 requires_display = pytest.mark.skipif(not DISPLAY_OK, reason="no X display available")
 
+pytestmark = pytest.mark.gui
+
 
 @pytest.fixture
 def root():

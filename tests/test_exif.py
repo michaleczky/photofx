@@ -26,7 +26,7 @@ def test_plain_photo_shows_file_section_only(photo_dir):
     file_rows = rows(sections, "File")
     assert file_rows["Name"] == "IMG_0001.jpg"
     assert file_rows["Format"] == "JPEG"
-    assert file_rows["Dimensions"] == "1600 x 1200 px"
+    assert file_rows["Dimensions"] == "800 x 600 px"
 
 
 def test_file_rows_report_size_and_mtime(photo_dir):

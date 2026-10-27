@@ -17,6 +17,8 @@ from photofx.lib.catalog import load_photo  # noqa: E402
 
 requires_display = pytest.mark.skipif(not DISPLAY_OK, reason="no X display available")
 
+pytestmark = pytest.mark.gui
+
 
 class FakeEvent:
     """Just enough of a tkinter event for grid click handling."""
@@ -132,7 +134,7 @@ class TestGridCellRendering:
     def test_thumbnail_centered_in_cell(self, app):
         from PIL import Image, ImageTk
         grid = app.grid
-        photo = grid.filtered[0]     # 1600x1200 -> thumb 170x127
+        photo = grid.filtered[0]     # 800x600 -> thumb 170x127
         path = str(photo.path)
         grid.update_thumbnail(path, ImageTk.PhotoImage(Image.new("RGB", (170, 127))))
         x, y = grid.coords(grid.find_withtag("img:" + path)[0])[:2]
@@ -347,13 +349,13 @@ class TestExport:
         photos = {p.name: p for p in app.grid.filtered}
         first = photos["IMG_0001.jpg"]
         second = photos["IMG_0002.jpg"]
-        first.crop = (0.25, 0.25, 0.75, 0.75)   # 1600x1200 -> 800x600
-        second.rotation = 90                     # 1200x1600 -> 1600x1200
+        first.crop = (0.25, 0.25, 0.75, 0.75)   # 800x600 -> 400x300
+        second.rotation = 90                     # 600x800 -> 800x600
         app.grid.select({str(first.path), str(second.path)})
         app.export_selection()
 
-        assert Image.open(out / "IMG_0001-edit.jpg").size == (800, 600)
-        assert Image.open(out / "IMG_0002-edit.jpg").size == (1600, 1200)
+        assert Image.open(out / "IMG_0001-edit.jpg").size == (400, 300)
+        assert Image.open(out / "IMG_0002-edit.jpg").size == (800, 600)
         assert first.path.exists() and second.path.exists()  # originals kept
         assert "Exported 2" in app.statusbar.label.cget("text")
 

@@ -8,14 +8,17 @@ import tkinter as tk
 import pytest
 from PIL import Image, ImageDraw
 
+# Sizes keep the aspect ratios of typical camera output but stay small:
+# every GUI test decodes/renders these, so pixel count drives the suite's
+# runtime. Geometry tests rely on the exact values (see SPECS users).
 SPECS = [
     # (name, size, color, subfolder)
-    ("IMG_0001.jpg", (1600, 1200), (180, 90, 60), ""),
-    ("IMG_0002.jpg", (1200, 1600), (60, 120, 180), ""),
-    ("beach.png", (2000, 1300), (80, 160, 200), ""),
-    ("sunset.jpg", (2400, 1600), (220, 120, 60), ""),
-    ("portrait.tif", (900, 1400), (120, 100, 160), "sub"),
-    ("DSC_0099.webp", (1000, 700), (100, 200, 100), ""),
+    ("IMG_0001.jpg", (800, 600), (180, 90, 60), ""),
+    ("IMG_0002.jpg", (600, 800), (60, 120, 180), ""),
+    ("beach.png", (1000, 650), (80, 160, 200), ""),
+    ("sunset.jpg", (1200, 800), (220, 120, 60), ""),
+    ("portrait.tif", (450, 700), (120, 100, 160), "sub"),
+    ("DSC_0099.webp", (500, 350), (100, 200, 100), ""),
 ]
 
 

@@ -39,3 +39,9 @@ include = ["photofx*"]
 [tool.setuptools.package-data]
 # toolbar icons shipped inside the package
 "photofx.lib" = ["icons/*.png"]
+
+[tool.pytest.ini_options]
+markers = [
+    "gui: drives the real tkinter UI; needs a display (test_app, test_ui, test_viewer)",
+    "slow: fixed multi-second waits (subprocess launch smoke tests)",
+]

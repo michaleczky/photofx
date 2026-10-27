@@ -20,6 +20,8 @@ from photofx.lib.catalog import load_photo, save_photo, scan_folder  # noqa: E40
 
 requires_display = pytest.mark.skipif(not DISPLAY_OK, reason="no X display available")
 
+pytestmark = pytest.mark.gui
+
 
 @pytest.fixture
 def viewer(photo_dir):
@@ -737,10 +739,10 @@ class TestViewerExport:
         from PIL import Image
         out = photo_dir / "handed_off.jpg"
         self._dialog(monkeypatch, str(out))
-        photo = viewer.photo                    # beach.png: 2000x1300
+        photo = viewer.photo                    # beach.png: 1000x650
         photo.crop = (0.25, 0.25, 0.75, 0.75)
         viewer.export_current()
-        assert Image.open(out).size == (1000, 650)
+        assert Image.open(out).size == (500, 325)
         assert "Exported" in viewer.toolbar.info.cget("text")
         assert not photo.sidecar.exists()  # export never writes the sidecar
 
@@ -760,8 +762,13 @@ class TestViewerExport:
 
 
 @requires_display
+@pytest.mark.slow
 class TestStandaloneEntry:
-    """python -m photofx.viewer — argument validation and launch smoke."""
+    """python -m photofx.viewer — argument validation and launch smoke.
+
+    Marked slow: each launch boots a real subprocess and waits a fixed
+    few seconds, so these run out of the quick loop (`pytest -m "not slow"`).
+    """
 
     def test_invalid_folder_shows_error(self, monkeypatch, tmp_path):
         import tkinter.messagebox as mb
@@ -788,28 +795,19 @@ class TestStandaloneEntry:
         monkeypatch.setattr(filedialog, "askdirectory", lambda **k: "")
         main([])  # must return without error
 
-    def test_launch_smoke(self, photo_dir):
-        proc = subprocess.Popen(
-            [sys.executable, "-m", "photofx.viewer", str(photo_dir)],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        try:
-            time.sleep(4)
-            assert proc.poll() is None, "viewer exited unexpectedly"
-        finally:
-            proc.terminate()
-            out, err = proc.communicate(timeout=10)
-        assert b"Traceback" not in err, err.decode()
-
-    def test_launch_with_folder_saves_it(self, photo_dir):
+    def test_launch_stays_up_and_saves_folder(self, photo_dir):
+        """One boot covers both smoke concerns: alive + folder remembered."""
         from photofx.lib import settings
         proc = subprocess.Popen(
             [sys.executable, "-m", "photofx.viewer", str(photo_dir)],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             time.sleep(3)
+            assert proc.poll() is None, "viewer exited unexpectedly"
         finally:
             proc.terminate()
-            proc.communicate(timeout=10)
+            out, err = proc.communicate(timeout=10)
+        assert b"Traceback" not in err, err.decode()
         assert settings.saved_folder() == photo_dir
 
     def test_launch_without_args_uses_saved_folder(self, photo_dir):

@@ -251,20 +251,23 @@ Deleting the sidecar file resets the photo to its original state.
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest tests/
+
+.venv/bin/python -m pytest tests/ -m "not gui"   # fast headless loop (~30 s)
+.venv/bin/python -m pytest tests/               # the whole suite (GUI included)
 ```
 
-- `tests/test_catalog.py`, `tests/test_render.py`, `tests/test_ops.py`,
-  `tests/test_exif.py`, `tests/test_looks.py` — headless unit tests for
-  the shared library (scanning, sidecar JSON, EXIF/rotation/crop
-  pipeline, thumbnail caches, shared operations, file/EXIF metadata,
-  filter looks).
-- `tests/test_app.py` — drives the real grid app (selection, filters,
-  thumbnails, keyboard guard, embedded viewer).
-- `tests/test_viewer.py` — drives the viewer as its own application
-  (crop/rotate/flags, remove-current, standalone entry point).
-- GUI tests need an X display and are skipped automatically when none is
-  available.
+Tests are grouped by markers, so you can run just the layer you are
+working on:
+
+- `-m "not gui"` — headless unit tests for the shared library only
+  (catalog, render, ops, edits, looks, exif, export, update, settings).
+- `-m gui` — the tkinter tests: `test_app.py` (grid app), `test_viewer.py`
+  (viewer app), `test_ui.py` (theme/widgets). These need an X display and
+  are skipped automatically when none is available.
+- `-m "not slow"` — everything except the subprocess launch smoke tests,
+  which sleep a fixed few seconds per boot.
+- Markers compose: `pytest -m "gui and not slow"`, and every group can
+  also be run by file, e.g. `pytest tests/test_viewer.py -k Crop`.
 
 ## Icon credits
 
