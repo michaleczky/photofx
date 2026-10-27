@@ -725,6 +725,41 @@ class TestSidePane:
 
 
 @requires_display
+class TestViewerExport:
+    """The Export action: save dialog, baked pixels, original untouched."""
+
+    def _dialog(self, monkeypatch, chosen):
+        from tkinter import filedialog
+        monkeypatch.setattr(filedialog, "asksaveasfilename",
+                            lambda **kwargs: chosen)
+
+    def test_export_writes_the_baked_render(self, viewer, photo_dir, monkeypatch):
+        from PIL import Image
+        out = photo_dir / "handed_off.jpg"
+        self._dialog(monkeypatch, str(out))
+        photo = viewer.photo                    # beach.png: 2000x1300
+        photo.crop = (0.25, 0.25, 0.75, 0.75)
+        viewer.export_current()
+        assert Image.open(out).size == (1000, 650)
+        assert "Exported" in viewer.toolbar.info.cget("text")
+        assert not photo.sidecar.exists()  # export never writes the sidecar
+
+    def test_cancelled_dialog_writes_nothing(self, viewer, photo_dir, monkeypatch):
+        self._dialog(monkeypatch, "")
+        viewer.export_current()
+        assert not list(photo_dir.glob("*-edit.jpg"))
+
+    def test_overwriting_the_original_is_refused(self, viewer, monkeypatch):
+        import tkinter.messagebox as mb
+        errors = []
+        monkeypatch.setattr(mb, "showerror", lambda *a, **k: errors.append(a))
+        self._dialog(monkeypatch, str(viewer.photo.path))
+        viewer.export_current()
+        assert errors
+        assert viewer.photo.path.stat().st_size > 0  # still there, untouched
+
+
+@requires_display
 class TestStandaloneEntry:
     """python -m photofx.viewer — argument validation and launch smoke."""
 

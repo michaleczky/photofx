@@ -19,6 +19,8 @@ from tkinter import filedialog, messagebox, ttk
 
 from photofx.lib.catalog import PICK, REJECT, Photo, save_photo, scan_folder
 from photofx.lib import ui
+from photofx.lib import update
+from photofx.lib.export import default_dest, export_photo, unique_dest
 from photofx.lib.ops import apply_rotation, delete_photo
 from photofx.lib.render import ThumbWorker
 from photofx.lib import settings
@@ -81,6 +83,7 @@ class App(tk.Tk):
         key("bracketleft", lambda: self.rotate_selection(-90))
         key("bracketright", lambda: self.rotate_selection(90))
         key("<Delete>", self.delete_selection)
+        key("<Control-e>", self.export_selection)
         key("<Control-a>", lambda: self.grid.select_all())
         key("<Escape>", lambda: self.grid.clear_selection())
         key("<Right>", lambda: self.grid.move_selection(1))
@@ -142,6 +145,41 @@ class App(tk.Tk):
         self._update_status()
 
     # ------------------------------------------------------------ operations
+    def export_selection(self):
+        """Export every selected photo, edits baked in, into a chosen folder.
+
+        Each photo lands as <stem>-edit.jpg (or -1, -2, ... when a file of
+        that name already exists), so nothing is ever overwritten — the
+        originals included.
+        """
+        photos = self.grid.selected_photos()
+        if not photos:
+            return
+        folder = filedialog.askdirectory(
+            parent=self, title="Export to folder",
+            mustexist=True,
+            initialdir=str(self.root_folder) if self.root_folder else None)
+        if not folder:
+            return
+        dest_root = Path(folder)
+        exported, failed = [], []
+        for photo in photos:
+            dest = unique_dest(default_dest(photo, dest_root))
+            try:
+                export_photo(photo, dest)
+                exported.append(dest)
+            except (OSError, ValueError):
+                failed.append(photo.name)
+        where = f" to {dest_root}" if dest_root != self.root_folder else ""
+        if exported:
+            shown = exported[0].name + (" ..." if len(exported) > 1 else "")
+            self.statusbar.set(
+                f"Exported {len(exported)} photo(s){where} — {shown}")
+        if failed:
+            messagebox.showerror(
+                "Export", "Could not export:\n" + "\n".join(failed[:10])
+                + (f"\n... and {len(failed) - 10} more" if len(failed) > 10 else ""))
+
     def _each_selected(self, fn):
         photos = self.grid.selected_photos()
         for photo in photos:
@@ -245,6 +283,8 @@ class App(tk.Tk):
         menu.add_separator()
         menu.add_command(label="Rotate", command=lambda: self.rotate_selection(90))
         menu.add_separator()
+        menu.add_command(label="Export to folder...", command=self.export_selection)
+        menu.add_separator()
         menu.add_command(label="Delete...", command=self.delete_selection)
         menu.tk_popup(event.x_root, event.y_root)
 
@@ -278,4 +318,5 @@ class App(tk.Tk):
 
 def main():
     app = App()
+    update.maybe_prompt(app)
     app.mainloop()

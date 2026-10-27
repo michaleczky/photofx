@@ -20,7 +20,7 @@ def main(argv: list[str] | None = None) -> None:
 
     from photofx.lib.catalog import scan_folder, save_photo
     from photofx.lib.ops import delete_photo
-    from photofx.lib import settings
+    from photofx.lib import settings, update
     from photofx.viewer.viewer import Viewer
 
     argv = sys.argv[1:] if argv is None else argv
@@ -65,6 +65,7 @@ def main(argv: list[str] | None = None) -> None:
     viewer = Viewer(root, photos, 0, on_change=on_change, on_delete=on_delete)
     viewer.title(f"photofx viewer — {folder.name}")
     viewer.protocol("WM_DELETE_WINDOW", root.destroy)
+    update.maybe_prompt(viewer)
     root.mainloop()
 
 

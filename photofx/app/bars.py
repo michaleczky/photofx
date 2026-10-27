@@ -28,6 +28,7 @@ class Toolbar:
         self.reject_btn = btn("Reject", app.toggle_reject, icon="close",
                               hint="Reject  X")
         btn("Delete", app.delete_selection, icon="trash", hint="Delete  Del")
+        btn("Export...", app.export_selection, hint="Export selected photos  Ctrl+E")
 
         ttk.Label(self.frame, text="Filter:").pack(side="left", padx=(12, 2))
         self.filter_box = ttk.Combobox(self.frame, state="readonly",

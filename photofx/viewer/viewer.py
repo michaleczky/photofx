@@ -22,11 +22,13 @@ each other directly.
 from __future__ import annotations
 
 import tkinter as tk
-from tkinter import ttk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
 
 from photofx.lib.catalog import PICK, REJECT, Photo
 from photofx.lib import settings, ui
 from photofx.lib.edits import auto_edits
+from photofx.lib.export import default_dest, export_photo
 from photofx.lib.ops import apply_rotation
 from photofx.viewer.bars import CropToolbar, Toolbar
 from photofx.viewer.crop import CropSession
@@ -131,6 +133,7 @@ class Viewer(tk.Toplevel):
         self.bind("<equal>", self.zoom_in)
         self.bind("<minus>", self.zoom_out)
         self.bind("<Key-0>", self.zoom_reset)
+        self.bind("<Control-e>", lambda e: self.export_current())
         self.bind("<Delete>", self.delete_current)
 
     def _on_configure(self, event):
@@ -483,6 +486,38 @@ class Viewer(tk.Toplevel):
         self.show_original = not self.show_original
         self._sync_buttons()
         self._schedule_show()
+
+    # -------------------------------------------------------------- export
+    def export_current(self):
+        """Export the current photo with every edit baked into a new file.
+
+        What the canvas shows is what gets written: crop, rotation, the
+        enhance sliders and the filter look, at full resolution, with the
+        camera's EXIF and ICC profile carried over. The original and its
+        sidecar are never touched.
+        """
+        photo = self.photo
+        if photo is None:
+            return
+        suggested = default_dest(photo)
+        chosen = filedialog.asksaveasfilename(
+            parent=self, title="Export photo",
+            initialdir=str(suggested.parent), initialfile=suggested.name,
+            defaultextension=".jpg",
+            filetypes=[("JPEG image", "*.jpg"), ("PNG image", "*.png")])
+        if not chosen:
+            return
+        try:
+            dest = export_photo(photo, Path(chosen))
+        except ValueError:
+            messagebox.showerror(
+                "Export", "The export would overwrite the original photo.\n"
+                          "Choose a different name.")
+            return
+        except OSError as exc:
+            messagebox.showerror("Export", f"Could not export {photo.name}:\n{exc}")
+            return
+        self.toolbar.set_info(f"Exported {dest.name}")
 
     def delete_current(self):
         photo = self.photo

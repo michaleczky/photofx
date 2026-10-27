@@ -47,6 +47,9 @@ class Toolbar:
         self.original_btn = btn("Original", viewer.toggle_original,
                                 hint="Show original (ignore crop)")
         self._separator()
+        btn("Export", viewer.export_current,
+            hint="Export to a file  Ctrl+E")
+        self._separator()
         self.pick_btn = btn("Pick", viewer.toggle_pick, icon="star", hint="Pick  P")
         self.reject_btn = btn("Reject", viewer.toggle_reject, icon="close",
                               hint="Reject  X")

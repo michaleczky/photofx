@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "photofx"
-version = "0.1.1"
+dynamic = ["version"]
 description = "A lightweight photo catalog and editor: thumbnail grid plus single-photo viewer"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -29,6 +29,9 @@ classifiers = [
 # window, like the .pyw launchers; on Linux/MacOS they are plain scripts.
 photofx = "photofx.app.main:main"
 photofx-viewer = "photofx.viewer.__main__:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "photofx.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["photofx*"]

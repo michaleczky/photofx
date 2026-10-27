@@ -331,6 +331,54 @@ class TestOperations:
 
 
 @requires_display
+class TestExport:
+    """Export selection: every edit baked into a new folder, nothing overwritten."""
+
+    def _pick_folder(self, monkeypatch, folder):
+        from tkinter import filedialog
+        monkeypatch.setattr(filedialog, "askdirectory", lambda **kwargs: str(folder))
+
+    def test_export_selection_writes_edit_files(self, app, photo_dir, monkeypatch, tmp_path):
+        from PIL import Image
+        out = tmp_path / "exports"
+        out.mkdir()
+        self._pick_folder(monkeypatch, out)
+
+        photos = {p.name: p for p in app.grid.filtered}
+        first = photos["IMG_0001.jpg"]
+        second = photos["IMG_0002.jpg"]
+        first.crop = (0.25, 0.25, 0.75, 0.75)   # 1600x1200 -> 800x600
+        second.rotation = 90                     # 1200x1600 -> 1600x1200
+        app.grid.select({str(first.path), str(second.path)})
+        app.export_selection()
+
+        assert Image.open(out / "IMG_0001-edit.jpg").size == (800, 600)
+        assert Image.open(out / "IMG_0002-edit.jpg").size == (1600, 1200)
+        assert first.path.exists() and second.path.exists()  # originals kept
+        assert "Exported 2" in app.statusbar.label.cget("text")
+
+    def test_second_export_steps_aside_not_over(self, app, monkeypatch, tmp_path):
+        from PIL import Image
+        out = tmp_path / "exports"
+        out.mkdir()
+        self._pick_folder(monkeypatch, out)
+        photo = next(p for p in app.grid.filtered if p.name == "IMG_0001.jpg")
+        app.grid.select({str(photo.path)})
+
+        app.export_selection()
+        first = Image.open(out / "IMG_0001-edit.jpg")
+        app.export_selection()
+        assert (out / "IMG_0001-edit-1.jpg").exists()
+        assert Image.open(out / "IMG_0001-edit.jpg").size == first.size
+
+    def test_cancelled_dialog_exports_nothing(self, app, monkeypatch, tmp_path):
+        self._pick_folder(monkeypatch, "")
+        app.grid.select({str(app.grid.filtered[0].path)})
+        app.export_selection()
+        assert not list(tmp_path.rglob("*-edit.jpg"))
+
+
+@requires_display
 class TestKeyboardGuard:
     def test_typing_guard_classifies_focus(self, app, monkeypatch):
         monkeypatch.setattr(app, "focus_get", lambda: None)

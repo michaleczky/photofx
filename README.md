@@ -127,6 +127,10 @@ photofx/
   clears it. The look is applied on top of the enhance edits and shows
   in the grid thumbnails too. The pane's visibility is remembered
   between sessions.
+- **Update check**: on startup both apps quietly look for a newer
+  GitHub release in the background, never blocking startup. When one
+  is found a dialog offers to open the download page in the browser;
+  nothing is downloaded or applied automatically.
 - **Flag**: pick (★) / reject (✕) / clear.
 - **Filter**: picks / rejected / without rejects / unflagged.
 - **Delete**: moves photos (and their sidecars) into a `.photofx_trash` folder
