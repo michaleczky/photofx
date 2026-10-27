@@ -270,6 +270,18 @@ working on:
   which sleep a fixed few seconds per boot.
 - Markers compose: `pytest -m "gui and not slow"`, and every group can
   also be run by file, e.g. `pytest tests/test_viewer.py -k Crop`.
+- On Linux, run the gui layer on a virtual display — no windows on your
+  desktop, and `-n` parallelism actually pays off (the real display
+  server serializes Tk calls):
+
+  ```bash
+  sudo apt-get install xvfb            # pytest-xdist is in requirements-dev.txt
+  xvfb-run -a .venv/bin/python -m pytest -q -m gui -n 4
+  ```
+
+The suite also runs in GitHub Actions on every push and pull request
+(`.github/workflows/tests.yml`): the headless layer directly, the gui
+tests under Xvfb.
 
 ## Icon credits
 

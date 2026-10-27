@@ -1,1 +1,4 @@
 pytest>=8.0
+# parallel test runs; combine with a virtual display for the gui layer:
+#   xvfb-run -a python -m pytest -q -m gui -n 4
+pytest-xdist>=3.0

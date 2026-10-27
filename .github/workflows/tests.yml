@@ -1,0 +1,33 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Xvfb and Tk (gui tests need a display)
+        run: sudo apt-get update && sudo apt-get install -y xvfb tk
+
+      - name: Fail fast if tkinter is unavailable
+        run: python -c "import tkinter"
+
+      - name: Install the package and test dependencies
+        run: python -m pip install -r requirements-dev.txt -e .
+
+      # Two steps instead of one run: a red X points at the layer that
+      # broke, and the headless layer runs even when the display is down.
+      - name: Headless unit tests
+        run: python -m pytest -q -m "not gui"
+
+      - name: GUI tests under Xvfb
+        run: xvfb-run -a python -m pytest -q -m gui
