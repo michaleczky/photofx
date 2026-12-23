@@ -16,7 +16,7 @@ class Toolbar:
     def __init__(self, app):
         self.app = app
         self.frame = ttk.Frame(app)
-        self.frame.pack(side="top", fill="x", padx=6, pady=4)
+        self.frame.pack(side="top", fill="x", padx=ui.px(6), pady=ui.px(4))
 
         def btn(text, cmd, icon=None, hint=None):
             return ui.tool_button(self.frame, text, cmd, icon=icon, hint=hint)
@@ -30,7 +30,7 @@ class Toolbar:
         btn("Delete", app.delete_selection, icon="trash", hint="Delete  Del")
         btn("Export...", app.export_selection, hint="Export selected photos  Ctrl+E")
 
-        ttk.Label(self.frame, text="Filter:").pack(side="left", padx=(12, 2))
+        ttk.Label(self.frame, text="Filter:").pack(side="left", padx=(ui.px(12), ui.px(2)))
         self.filter_box = ttk.Combobox(self.frame, state="readonly",
                                        values=PhotoFilter.NAMES, width=16)
         self.filter_box.current(0)
@@ -52,7 +52,7 @@ class StatusBar:
     """One-line status at the bottom of the window."""
 
     def __init__(self, app, bg: str):
-        self.label = tk.Label(app, anchor="w", fg="#aaa", bg=bg, padx=8)
+        self.label = tk.Label(app, anchor="w", fg="#aaa", bg=bg, padx=ui.px(8))
         self.label.pack(side="bottom", fill="x")
 
     def set(self, text: str):

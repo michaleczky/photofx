@@ -33,7 +33,7 @@ class FiltersPane:
         # no outer padding: the side pane provides it
         self.frame = ttk.Frame(viewer.side_pane, style="TFrame")   # packed by viewer._layout_side_pane
         header = ttk.Label(self.frame, text="FILTERS", foreground=ui.ACCENT)
-        header.pack(anchor="w", pady=(8, 2))
+        header.pack(anchor="w", pady=(ui.px(8), ui.px(2)))
         ttk.Separator(self.frame).pack(fill="x")
         self.body = ttk.Frame(self.frame)
         self.body.pack(fill="x")
@@ -53,7 +53,7 @@ class FiltersPane:
         for column, name in enumerate([""] + list(LOOKS)):
             if column % COLUMNS == 0:
                 row = ttk.Frame(self.body)
-                row.pack(fill="x", pady=(6, 0))
+                row.pack(fill="x", pady=(ui.px(6), 0))
             self._tile(row, base, photo, name)
 
     # ------------------------------------------------------------ helpers
@@ -64,9 +64,9 @@ class FiltersPane:
         image = self._preview(base, photo, name)
         color = ui.ACCENT if active else ui.FG
         tile = ttk.Frame(row)
-        tile.pack(side="left", padx=(0, 12))
+        tile.pack(side="left", padx=(0, ui.px(12)))
         preview = tk.Label(tile, image=image, bg=ui.PANEL,
-                           highlightthickness=1,
+                           highlightthickness=ui.px(1),
                            highlightbackground=color)
         preview.pack(anchor="w")
         label = ttk.Label(tile, text=caption, foreground=color)
@@ -84,7 +84,7 @@ class FiltersPane:
         if img is None or not self.viewer.view.matches(photo):
             img = open_rotated(photo)
         img = img.copy()
-        img.thumbnail(THUMB, Image.LANCZOS)
+        img.thumbnail((ui.px(THUMB[0]), ui.px(THUMB[1])), Image.LANCZOS)
         return img
 
     def _preview(self, base: Image.Image, photo, name: str) -> ImageTk.PhotoImage:

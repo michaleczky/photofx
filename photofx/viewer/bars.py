@@ -55,11 +55,11 @@ class Toolbar:
                               hint="Reject  X")
         btn("Delete", viewer.delete_current, icon="trash", hint="Delete  Del")
         self.info = tk.Label(self.frame, fg="#aaa", bg=ui.PANEL, anchor="e")
-        self.info.pack(side="right", padx=8)
+        self.info.pack(side="right", padx=ui.px(8))
 
     def _separator(self):
         ttk.Separator(self.frame, orient="vertical").pack(
-            side="left", fill="y", padx=4)
+            side="left", fill="y", padx=ui.px(4))
 
     def set_info(self, text: str):
         self.info.configure(text=text)
@@ -100,7 +100,7 @@ class CropToolbar:
 
     def _separator(self):
         ttk.Separator(self.frame, orient="vertical").pack(
-            side="left", fill="y", padx=4)
+            side="left", fill="y", padx=ui.px(4))
 
     def set_visible(self, on: bool):
         if on:

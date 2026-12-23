@@ -250,6 +250,50 @@ class TestGridSelection:
 
 
 @requires_display
+class TestDoubleClick:
+    """Double-click on a cell opens the viewer; the grid detects it itself."""
+
+    def test_same_cell_twice_opens_and_other_patterns_dont(self, app):
+        grid = app.grid
+        grid.columns = 3
+        photo = grid.filtered[0]
+
+        click(grid, 1)                       # different cells: no open
+        click(grid, 0)
+        assert app.viewer is None
+
+        click(grid, 0)                       # same cell again at once: open
+        assert app.viewer is not None
+        assert app.viewer.photo is photo
+        app.viewer.destroy()
+        app.viewer = None
+
+        click(grid, 2)                       # the open reset the tracker
+        click(grid, 0)                       # different cell: still no open
+        assert app.viewer is None
+
+
+@requires_display
+class TestDisplayScale:
+    """The app applies the display scale to its pixel metrics."""
+
+    def test_env_override_scales_the_grid(self, photo_dir, monkeypatch):
+        from photofx.app.main import App
+        from photofx.lib import ui
+        monkeypatch.setenv("PHOTOFX_SCALE", "2")
+        app = App(restore_folder=False)
+        try:
+            app.open_folder(str(photo_dir))
+            assert ui.SCALE == 2.0
+            assert app.grid.thumb_size == 340
+            assert app.grid.pad == 20
+            assert app.grid.cell_w == 340 + 2 * 20
+        finally:
+            app.grid.thumbs.pending.clear()
+            app.destroy()
+
+
+@requires_display
 class TestFilters:
     def test_flag_filters_and_all_photos(self, app):
         photos = app.grid.filtered

@@ -79,6 +79,36 @@ class TestSetToggled:
         assert button.cget("style") == "TButton"
 
 
+class TestDisplayScale:
+    """UI scale: DPI detection, px() conversion, the env override."""
+
+    def test_scale_from_dpi_quarter_steps(self):
+        assert ui._scale_from_dpi(96) == 1.0
+        assert ui._scale_from_dpi(100) == 1.0      # Xvfb reports ~100 DPI
+        assert ui._scale_from_dpi(120) == 1.25
+        assert ui._scale_from_dpi(144) == 1.5
+        assert ui._scale_from_dpi(192) == 2.0
+        assert ui._scale_from_dpi(72) == 1.0        # clamped at 1.0
+        assert ui._scale_from_dpi(480) == 4.0       # clamped at 4.0
+
+    def test_px_uses_the_current_scale(self, monkeypatch):
+        monkeypatch.setattr(ui, "SCALE", 2.0)
+        assert ui.px(10) == 20
+        assert ui.px(170) == 340
+        monkeypatch.setattr(ui, "SCALE", 1.0)
+        assert ui.px(10) == 10
+
+    def test_env_override_wins_over_dpi(self, root, monkeypatch):
+        monkeypatch.setenv("PHOTOFX_SCALE", "1.5")
+        assert ui.apply_display_scale(root) == 1.5
+        assert ui.px(10) == 15
+
+    def test_detection_reads_the_display_dpi(self, root, monkeypatch):
+        monkeypatch.delenv("PHOTOFX_SCALE", raising=False)
+        expected = ui._scale_from_dpi(root.winfo_fpixels("1i"))
+        assert ui.apply_display_scale(root) == expected
+
+
 @requires_display
 class TestTooltip:
     def test_show_and_cancel(self, root):

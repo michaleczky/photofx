@@ -17,6 +17,7 @@ from photofx.lib.catalog import Photo
 from photofx.lib.edits import apply_edits
 from photofx.lib.looks import apply_look
 from photofx.lib.render import open_rotated
+from photofx.lib import ui
 
 MARGIN = 30          # px around the image in the viewer
 DARK = "#101010"     # window and canvas background
@@ -78,7 +79,7 @@ class ImageView:
         self.canvas.delete("all")
 
     def show_empty(self):
-        self.canvas.create_text(200, 200, text="No photo", fill="#888")
+        self.canvas.create_text(ui.px(200), ui.px(200), text="No photo", fill="#888")
 
     def draw(self, sub_rect: tuple[float, float, float, float] | None = None):
         """Render the base — or a sub-rectangle of it — fitted to the canvas.
@@ -91,7 +92,8 @@ class ImageView:
             return
         cw = max(self.canvas.winfo_width(), 100)
         ch = max(self.canvas.winfo_height(), 100)
-        avail_w, avail_h = cw - 2 * MARGIN, ch - 2 * MARGIN
+        m = ui.px(MARGIN)
+        avail_w, avail_h = cw - 2 * m, ch - 2 * m
         bw, bh = self.base.size
         disp_img = self.base
         if sub_rect is not None:

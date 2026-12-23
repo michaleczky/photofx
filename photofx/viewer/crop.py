@@ -12,6 +12,7 @@ from __future__ import annotations
 import tkinter as tk
 
 from photofx.lib.catalog import Photo
+from photofx.lib import ui
 
 RATIOS = ("original", "4:3", "16:9", "1:1")   # crop-ratio choices
 HANDLE = 12           # px hit zone for crop borders/corners
@@ -138,7 +139,8 @@ class CropSession:
         x0, y0, x1, y1 = self.draft
         bw = img_box[2] - img_box[0]
         bh = img_box[3] - img_box[1]
-        hx, hy = HANDLE / bw, HANDLE / bh
+        h = ui.px(HANDLE)
+        hx, hy = h / bw, h / bh
         left = abs(x - x0) < hx and y0 - hy <= y <= y1 + hy
         right = abs(x - x1) < hx and y0 - hy <= y <= y1 + hy
         top = abs(y - y0) < hy and x0 - hx <= x <= x1 + hx
@@ -319,10 +321,10 @@ class CropSession:
         for rect in outside:
             canvas.create_rectangle(*rect, fill="#000000", stipple="gray50",
                                     outline="")
-        canvas.create_rectangle(*px, outline=ACCENT, width=2)
+        canvas.create_rectangle(*px, outline=ACCENT, width=ui.px(2))
         gx = [(px[0] + px[2]) / 3, 2 * (px[0] + px[2]) / 3]
         gy = [(px[1] + px[3]) / 3, 2 * (px[1] + px[3]) / 3]
         for x in gx:
-            canvas.create_line(x, px[1], x, px[3], fill=ACCENT, dash=(3, 5))
+            canvas.create_line(x, px[1], x, px[3], fill=ACCENT, dash=(ui.px(3), ui.px(5)))
         for y in gy:
-            canvas.create_line(px[0], y, px[2], y, fill=ACCENT, dash=(3, 5))
+            canvas.create_line(px[0], y, px[2], y, fill=ACCENT, dash=(ui.px(3), ui.px(5)))

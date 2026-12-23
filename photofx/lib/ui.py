@@ -1,4 +1,4 @@
-"""Shared dark theme, tool buttons and tooltips for both applications.
+"""Shared dark theme, tool buttons, tooltips and display scaling.
 
 The toolbars are the only ttk surfaces in either app; ``dark_style``
 re-skins the clam theme so they match the dark windows instead of
@@ -7,6 +7,7 @@ rendering as light-gray default widgets.
 
 from __future__ import annotations
 
+import os
 import tkinter as tk
 from tkinter import ttk
 
@@ -22,6 +23,57 @@ FG_ENTRY = "#dddddd"
 SEPARATOR = "#3a3a3d"
 ACCENT = "#4a9eff"
 
+SCALE = 1.0      # process-wide UI scale; set by apply_display_scale()
+
+
+def _scale_from_dpi(dpi: float) -> float:
+    """Display scale from DPI: 1.0 at 96 DPI, in quarter steps.
+
+    Clamped to [1.0, 4.0]: never smaller than the design size, and
+    bounded against bogus DPI reports (VMs, odd X servers).
+    """
+    return min(4.0, max(1.0, int(dpi / 96.0 * 4 + 0.5) / 4))
+
+
+def apply_display_scale(root: tk.Misc) -> float:
+    """Set the process-wide UI scale from the display DPI.
+
+    Fonts scale themselves through Tk's point sizes; this factor covers
+    the pixel constants (thumbnails, icons, paddings, window geometry).
+    ``PHOTOFX_SCALE`` overrides the detection — the test suite pins it.
+    Call once per window at startup, before building any widget.
+    """
+    global SCALE
+    override = os.environ.get("PHOTOFX_SCALE")
+    if override is not None:
+        try:
+            SCALE = float(override)
+            return SCALE
+        except ValueError:
+            pass
+    SCALE = _scale_from_dpi(root.winfo_fpixels("1i"))
+    return SCALE
+
+
+def px(n: float) -> int:
+    """A design pixel length (96-DPI basis) in real pixels for the display."""
+    return max(1, int(n * SCALE + 0.5))
+
+
+def scaled_geometry(root: tk.Misc, w: int, h: int, margin: int = 60) -> str:
+    """``WxH`` geometry scaled for the display.
+
+    Capped to the screen only when the scaled size would exceed it, so
+    scale 1.0 behaves exactly as before.
+    """
+    sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+    w, h = px(w), px(h)
+    if w > sw:
+        w = sw - margin
+    if h > sh:
+        h = sh - margin
+    return f"{w}x{h}"
+
 
 def dark_style(widget: tk.Misc) -> ttk.Style:
     """Configure the clam theme dark, app-wide (styles are per interpreter)."""
@@ -32,7 +84,7 @@ def dark_style(widget: tk.Misc) -> ttk.Style:
     style.configure("TSeparator", background=SEPARATOR)
     style.configure("TButton", background=BUTTON, foreground=FG, borderwidth=0,
                     lightcolor=BUTTON, darkcolor=BUTTON, bordercolor=BUTTON,
-                    focusthickness=0, padding=(10, 5))
+                    focusthickness=0, padding=(px(10), px(5)))
     style.map("TButton",
               background=[("disabled", BUTTON), ("pressed", BUTTON_PRESSED),
                           ("active", BUTTON_HOVER)],
@@ -42,7 +94,7 @@ def dark_style(widget: tk.Misc) -> ttk.Style:
               foreground=[("disabled", "#666666")])
     style.configure("Accent.TButton", background=ACCENT, foreground="#ffffff",
                     borderwidth=0, lightcolor=ACCENT, darkcolor=ACCENT,
-                    bordercolor=ACCENT, focusthickness=0, padding=(10, 5))
+                    bordercolor=ACCENT, focusthickness=0, padding=(px(10), px(5)))
     style.map("Accent.TButton",
               background=[("disabled", BUTTON), ("pressed", "#3f86dd"),
                           ("active", "#63a9ff")],
@@ -52,13 +104,13 @@ def dark_style(widget: tk.Misc) -> ttk.Style:
               foreground=[("disabled", "#666666")])
     style.configure("TEntry", fieldbackground=FIELD, foreground=FG_ENTRY,
                     bordercolor=SEPARATOR, lightcolor=SEPARATOR, darkcolor=SEPARATOR,
-                    insertcolor=FG_ENTRY, padding=4)
+                    insertcolor=FG_ENTRY, padding=px(4))
     style.configure("TScale", background=PANEL, troughcolor=FIELD,
                     bordercolor=SEPARATOR, lightcolor=BUTTON_HOVER,
                     darkcolor=BUTTON)
     style.configure("TCombobox", fieldbackground=FIELD, background=BUTTON,
                     foreground=FG_ENTRY, arrowcolor=FG, bordercolor=SEPARATOR,
-                    lightcolor=SEPARATOR, darkcolor=SEPARATOR, padding=4)
+                    lightcolor=SEPARATOR, darkcolor=SEPARATOR, padding=px(4))
     style.map("TCombobox",
               fieldbackground=[("readonly", FIELD)],
               selectbackground=[("readonly", FIELD)],
@@ -77,12 +129,12 @@ def tool_button(bar: tk.Misc, text: str, command, icon: str | None = None,
 
     Icon-only buttons get a tooltip (``hint`` if given, else ``text``).
     """
-    image = icons.load(icon, master=bar) if icon else None
+    image = icons.load(icon, size=px(18), master=bar) if icon else None
     button = ttk.Button(bar, text="" if image else text, command=command,
-                        image=image, padding=(8, 5) if image else (10, 5))
+                        image=image, padding=(px(8), px(5)) if image else (px(10), px(5)))
     if image is not None:
         Tooltip(button, hint or text)
-    button.pack(side="left", padx=2, pady=3)
+    button.pack(side="left", padx=px(2), pady=px(3))
     return button
 
 
@@ -129,15 +181,15 @@ class Tooltip:
             if not self.widget.winfo_exists():
                 return
             x = self.widget.winfo_rootx() + self.widget.winfo_width() // 2
-            below = self.widget.winfo_rooty() + self.widget.winfo_height() + 8
-            if below + 40 > self.widget.winfo_screenheight():
-                below = self.widget.winfo_rooty() - 36
+            below = self.widget.winfo_rooty() + self.widget.winfo_height() + px(8)
+            if below + px(40) > self.widget.winfo_screenheight():
+                below = self.widget.winfo_rooty() - px(36)
         except tk.TclError:
             return
         self._tip = tip = tk.Toplevel(self.widget)
         tip.wm_overrideredirect(True)
         tk.Label(tip, text=self.text, justify="center",
-                 bg=BUTTON_HOVER, fg="#eeeeee", padx=8, pady=4,
+                 bg=BUTTON_HOVER, fg="#eeeeee", padx=px(8), pady=px(4),
                  font=("TkDefaultFont", 8)).pack()
         try:
             tip.update_idletasks()

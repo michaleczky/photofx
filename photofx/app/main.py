@@ -38,8 +38,9 @@ class App(tk.Tk):
 
     def __init__(self, restore_folder: bool = True):
         super().__init__()
+        ui.apply_display_scale(self)
         self.title("photofx")
-        self.geometry("1280x820")
+        self.geometry(ui.scaled_geometry(self, 1280, 820))
         self.configure(bg=BG)
         ui.dark_style(self)
 

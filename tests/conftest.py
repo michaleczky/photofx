@@ -113,5 +113,9 @@ def isolated_settings(tmp_path, monkeypatch):
 
     The apps persist the last opened folder in the user's config dir;
     tests must neither read nor clobber the developer's real settings.
+    The UI scale is pinned to 1.0 too: pixel assertions assume it.
     """
     monkeypatch.setenv("PHOTOFX_CONFIG_DIR", str(tmp_path / "photofx-config"))
+    monkeypatch.setenv("PHOTOFX_SCALE", "1")
+    from photofx.lib import ui
+    monkeypatch.setattr(ui, "SCALE", 1.0)

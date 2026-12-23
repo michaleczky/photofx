@@ -38,12 +38,12 @@ class InfoPane:
         for title, rows in photo_info(photo):
             header = ttk.Label(self.body, text=title.upper(),
                                foreground=ui.ACCENT)
-            header.pack(anchor="w", pady=(8, 2))
+            header.pack(anchor="w", pady=(ui.px(8), ui.px(2)))
             ttk.Separator(self.body).pack(fill="x")
             for label, value in rows:
                 row = ttk.Frame(self.body)
-                row.pack(fill="x", pady=(6, 0))
+                row.pack(fill="x", pady=(ui.px(6), 0))
                 ttk.Label(row, text=label, width=LABEL_WIDTH,
                           anchor="w").pack(side="left")
-                ttk.Label(row, text=value, wraplength=VALUE_WRAP,
+                ttk.Label(row, text=value, wraplength=ui.px(VALUE_WRAP),
                           anchor="w", justify="left").pack(side="left")

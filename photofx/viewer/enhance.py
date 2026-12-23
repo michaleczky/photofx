@@ -45,16 +45,16 @@ class EnhancePane:
         self.value_labels: dict[str, ttk.Label] = {}
         for title, keys in GROUPS:
             header = ttk.Label(self.frame, text=title.upper(), foreground=ui.ACCENT)
-            header.pack(anchor="w", pady=(8, 2))
+            header.pack(anchor="w", pady=(ui.px(8), ui.px(2)))
             ttk.Separator(self.frame).pack(fill="x")
             for key in keys:
                 caption, lo, hi = SLIDERS[key]
                 row = ttk.Frame(self.frame)
-                row.pack(fill="x", pady=(6, 0))
+                row.pack(fill="x", pady=(ui.px(6), 0))
                 ttk.Label(row, text=caption, width=WIDTH, anchor="w").pack(side="left")
-                scale = ttk.Scale(row, from_=lo, to=hi, length=SCALE_LEN,
+                scale = ttk.Scale(row, from_=lo, to=hi, length=ui.px(SCALE_LEN),
                                   command=lambda v, k=key: self._on_drag(k, v))
-                scale.pack(side="left", padx=(2, 4))
+                scale.pack(side="left", padx=(ui.px(2), ui.px(4)))
                 scale.bind("<ButtonRelease-1>",
                            lambda _e, k=key: self._on_release(k))
                 value = ttk.Label(row, text="0", width=6, anchor="e")
@@ -62,7 +62,7 @@ class EnhancePane:
                 self.scales[key] = scale
                 self.value_labels[key] = value
         buttons = ttk.Frame(self.frame)
-        buttons.pack(fill="x", pady=(14, 0))
+        buttons.pack(fill="x", pady=(ui.px(14), 0))
         ui.tool_button(buttons, "Auto", viewer.auto_enhance,
                        hint="Auto: white balance, exposure, contrast")
         ui.tool_button(buttons, "Reset", viewer.reset_enhance,

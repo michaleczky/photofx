@@ -11,6 +11,7 @@ collaborators:
 
 from __future__ import annotations
 
+import time
 import tkinter as tk
 from tkinter import ttk
 
@@ -18,6 +19,7 @@ from PIL import Image, ImageTk
 
 from photofx.lib.catalog import Photo
 from photofx.lib.render import ThumbCache, ThumbWorker
+from photofx.lib import ui
 from photofx.app.cells import CellRenderer
 from photofx.app.selection import Selection
 from photofx.app.thumbs import ThumbnailStore
@@ -25,35 +27,38 @@ from photofx.app.thumbs import ThumbnailStore
 PAD = 10
 BG = "#1e1e1e"
 CAPTION_H = 34       # caption strip below the thumbnail
+DOUBLE_CLICK_MS = 400  # two clicks on one cell within this open the viewer
 
 
 class PhotoGrid(tk.Canvas):
-    """Scrollable grid of photo cells with click / ctrl-click / shift-click."""
+    """Scrollable grid of photo cells: click / ctrl-click / shift-click / double-click."""
 
     def __init__(self, master, thumb_size: int = 170, on_select=None, on_open=None):
         super().__init__(master, background=BG, highlightthickness=0)
         self.photos: list[Photo] = []     # photos set by the app
         self.filtered: list[Photo] = []   # photos actually laid out
-        self.thumb_size = thumb_size
-        self.cell_w = thumb_size + 2 * PAD
-        self.cell_h = thumb_size + 2 * PAD + CAPTION_H
+        self.thumb_size = ui.px(thumb_size)
+        self.pad = ui.px(PAD)
+        self.caption_h = ui.px(CAPTION_H)
+        self.cell_w = self.thumb_size + 2 * self.pad
+        self.cell_h = self.thumb_size + 2 * self.pad + self.caption_h
         self.columns = 1
         self.cache = ThumbCache()
         self.tk_images: dict[str, ImageTk.PhotoImage] = {}
         self.selection = Selection()
-        self.thumbs = ThumbnailStore(self, self.cache, thumb_size,
+        self.thumbs = ThumbnailStore(self, self.cache, self.thumb_size,
                                       on_ready=self._thumbnail_ready)
-        self.renderer = CellRenderer(self, thumb_size)
+        self.renderer = CellRenderer(self, self.thumb_size)
         self._cell_origins: dict[str, tuple[int, int]] = {}
         self.on_select = on_select
         self.on_open = on_open
+        self._last_click: tuple[str | None, float] = (None, 0.0)  # (path, ms)
 
         self._scroll = ttk.Scrollbar(master, orient="vertical", command=self.yview)
         self.configure(yscrollcommand=self._scroll.set)
 
         self.bind("<Configure>", self._on_resize)
         self.bind("<Button-1>", self._on_click)
-        self.bind("<Double-Button-1>", self._on_double)
         self.bind("<Button-3>", self._on_right_click)
         self.bind("<Destroy>", lambda e: self.thumbs.cancel_poll(), add="+")
         self.bind("<MouseWheel>",
@@ -66,27 +71,27 @@ class PhotoGrid(tk.Canvas):
 
     # ---------------------------------------------------------------- layout
     def _on_resize(self, event):
-        self.columns = max(1, (event.width - PAD) // self.cell_w)
+        self.columns = max(1, (event.width - self.pad) // self.cell_w)
         self._redraw()
 
     def _redraw(self):
         self.delete("all")
         self._cell_origins = {}
         rows = (len(self.filtered) + self.columns - 1) // self.columns if self.filtered else 1
-        height = rows * self.cell_h + PAD
+        height = rows * self.cell_h + self.pad
         self.configure(scrollregion=(
-            0, 0, max(self.winfo_width(), self.columns * self.cell_w + PAD), height))
+            0, 0, max(self.winfo_width(), self.columns * self.cell_w + self.pad), height))
         paths = [str(p.path) for p in self.filtered]
         ranks = self.selection.ranks(paths)
         show_ranks = len(self.selection.paths) > 1
         for i, photo in enumerate(self.filtered):
             col, row = i % self.columns, i // self.columns
-            x = PAD + col * self.cell_w
-            y = PAD + row * self.cell_h
+            x = self.pad + col * self.cell_w
+            y = self.pad + row * self.cell_h
             s = paths[i]
             self._cell_origins[s] = (x, y)
             self.renderer.draw(
-                photo, (x, y, x + self.cell_w - PAD, y + self.cell_h - PAD),
+                photo, (x, y, x + self.cell_w - self.pad, y + self.cell_h - self.pad),
                 self.tk_images.get(s), s in self.selection.paths,
                 ranks.get(s) if show_ranks else None)
         self._notify_selection()
@@ -171,9 +176,9 @@ class PhotoGrid(tk.Canvas):
     def _photo_at_event(self, event) -> tuple[int, Photo] | None:
         x = self.canvasx(event.x)
         y = self.canvasy(event.y)
-        col = int((x - PAD) // self.cell_w)
-        row = int((y - PAD) // self.cell_h)
-        if x < PAD or col >= self.columns:
+        col = int((x - self.pad) // self.cell_w)
+        row = int((y - self.pad) // self.cell_h)
+        if x < self.pad or col >= self.columns:
             return None
         idx = row * self.columns + col
         if 0 <= idx < len(self.filtered):
@@ -183,12 +188,25 @@ class PhotoGrid(tk.Canvas):
     def _on_click(self, event):
         hit = self._photo_at_event(event)
         if hit is None:
+            self._last_click = (None, 0.0)
             if not (event.state & 0x0004):  # ctrl
                 self.selection.clear()
                 self._redraw()
             return
         idx, photo = hit
-        self.selection.click(idx, str(photo.path),
+        path = str(photo.path)
+        now = time.monotonic() * 1000
+        last_path, last_time = self._last_click
+        if (self.on_open and path == last_path
+                and now - last_time <= DOUBLE_CLICK_MS):
+            # second click on the same cell: open it. Detected manually —
+            # <Double-Button-1> is not delivered on every platform (Tk 9.1
+            # under XWayland never fires it for real mouse input).
+            self._last_click = (None, 0.0)
+            self.on_open(photo)
+            return
+        self._last_click = (path, now)
+        self.selection.click(idx, path,
                              [str(p.path) for p in self.filtered], event.state)
         self._redraw()
 
@@ -200,11 +218,6 @@ class PhotoGrid(tk.Canvas):
         if event.state & 0x0001:
             self.selection.drag_to(hit[0], [str(p.path) for p in self.filtered])
             self._redraw()
-
-    def _on_double(self, event):
-        hit = self._photo_at_event(event)
-        if hit and self.on_open:
-            self.on_open(hit[1])
 
     def _on_right_click(self, event):
         hit = self._photo_at_event(event)

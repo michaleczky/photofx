@@ -46,6 +46,7 @@ class Viewer(tk.Toplevel):
     def __init__(self, master, photos: list[Photo], index: int,
                  on_change=None, on_delete=None):
         super().__init__(master)
+        ui.apply_display_scale(self)
         self.photos = photos
         self.index = index
         self.on_change = on_change      # called with photo after any edit
@@ -64,7 +65,7 @@ class Viewer(tk.Toplevel):
         self._last_size = None         # canvas size the image was last rendered for
 
         self.title("photofx viewer")
-        self.geometry("1100x780")
+        self.geometry(ui.scaled_geometry(self, 1100, 780))
         self.configure(bg=DARK)
         ui.dark_style(self)
         self.toolbar = Toolbar(self)
@@ -73,7 +74,7 @@ class Viewer(tk.Toplevel):
         # inside carry none, so the enhance/info junction is as tight as
         # the section gaps within one pane
         self.side_pane = ttk.Frame(self, style="TFrame",
-                                  padding=(10, 10, 10, 10))
+                                  padding=(ui.px(10),) * 4)
         self.enhance_pane = EnhancePane(self)
         if self.enhance_visible:
             self.enhance_pane.sync(self.photo)

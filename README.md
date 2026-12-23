@@ -155,6 +155,12 @@ photofx/
   cache entries are keyed by mtime/rotation/crop/edits/filter, so edits
   always re-render.
 
+- **HiDPI displays**: the UI scales with the display DPI (quarter steps,
+  1.0 at 96 DPI) — thumbnails, icons, paddings and window sizes grow on
+  high-density screens, while text scales through Tk's point sizes.
+  Override the detection with the `PHOTOFX_SCALE` environment variable,
+  e.g. `PHOTOFX_SCALE=1.5`.
+
 ## Install from source
 
 From source (the .venv workflow the launcher scripts use):
