@@ -19,7 +19,8 @@ REJECT = "reject"
 
 # Non-destructive edit sliders, all defaulting to 0.0 (= untouched).
 # exposure is in EV, the rest run from -100 to +100.
-EDIT_KEYS = ("exposure", "contrast", "temp", "tint", "saturation")
+EDIT_KEYS = ("exposure", "contrast", "temp", "tint", "saturation",
+             "shadows", "dehaze", "vibrance")
 
 
 @dataclass

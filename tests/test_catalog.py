@@ -80,7 +80,10 @@ class TestSidecar:
         assert reloaded.edits == {"exposure": 0.75, "contrast": -20.0,
                                    "temp": 15.0, "tint": -5.0,
                                    "saturation": 40.0}
-        assert reloaded.edits_key == (0.75, -20.0, 15.0, -5.0, 40.0)
+        from photofx.lib.catalog import EDIT_KEYS
+        original = {"exposure": 0.75, "contrast": -20.0, "temp": 15.0,
+                    "tint": -5.0, "saturation": 40.0}
+        assert reloaded.edits_key == tuple(original.get(k, 0.0) for k in EDIT_KEYS)
 
     def test_edits_coexist_with_crop_and_rotation(self, photo_dir):
         path = photo_dir / "beach.png"
@@ -218,6 +221,16 @@ class TestSidecar:
         photo.rotation, photo.flag, photo.crop = 90, PICK, (0, 0, 1, 1)
         save_photo(photo)
         assert path.read_bytes() == before
+
+    def test_new_edit_keys_roundtrip(self, photo_dir):
+        path = photo_dir / "beach.png"
+        photo = load_photo(path)
+        photo.edits = {"shadows": 40, "dehaze": -20, "vibrance": 65}
+        save_photo(photo)
+        assert load_photo(path).edits == {"shadows": 40.0, "dehaze": -20.0,
+                                          "vibrance": 65.0}
+        data = json.loads((photo_dir / "beach.png.json").read_text())
+        assert data["edits"] == {"dehaze": -20, "shadows": 40, "vibrance": 65}
 
 
 class TestTrash:

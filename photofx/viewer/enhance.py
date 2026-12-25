@@ -17,16 +17,19 @@ from photofx.lib import ui
 # key -> (caption, min, max); values live in the sidecar via catalog.EDIT_KEYS
 SLIDERS: dict[str, tuple[str, float, float]] = {
     "exposure": ("Exposure", -2.0, 2.0),
+    "shadows": ("Shadows", -100, 100),
     "contrast": ("Contrast", -100, 100),
+    "dehaze": ("Dehaze", -100, 100),
     "temp": ("Temp", -100, 100),
     "tint": ("Tint", -100, 100),
     "saturation": ("Saturation", -100, 100),
+    "vibrance": ("Vibrance", -100, 100),
 }
 
 # section title -> slider keys, in display order
 GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Light", ("exposure", "contrast")),
-    ("Color", ("temp", "tint", "saturation")),
+    ("Light", ("exposure", "shadows", "contrast", "dehaze")),
+    ("Color", ("temp", "tint", "saturation", "vibrance")),
 )
 
 WIDTH = 12        # caption width in characters
@@ -64,7 +67,7 @@ class EnhancePane:
         buttons = ttk.Frame(self.frame)
         buttons.pack(fill="x", pady=(ui.px(14), 0))
         ui.tool_button(buttons, "Auto", viewer.auto_enhance,
-                       hint="Auto: white balance, exposure, contrast")
+                       hint="Auto: suggest every slider from the image")
         ui.tool_button(buttons, "Reset", viewer.reset_enhance,
                        hint="Reset all enhancements")
         self._show_values()

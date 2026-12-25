@@ -131,12 +131,17 @@ them. Supported formats: CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2, PEF, SRW.
   to move it, drag edges/corners to resize. Rule-of-thirds guides included.
   In crop mode a second toolbar appears above the main one with crop ratios
   (original, 4:3, 16:9, 1:1), an orientation swap, and apply/clear.
-- **Enhance** (viewer, `e`): a pane on the right edge with exposure,
-  contrast, white balance (temp/tint) and saturation sliders with live
-  preview, grouped into Light and Color sections, plus Auto (white
-  balance, exposure and contrast suggested from the image itself) and a
-  Reset button that clears all enhancements. The pane's visibility is
-  remembered between sessions. Edits apply to thumbnails too.
+- **Enhance** (viewer, `e`): a pane on the right edge with sliders with
+  live preview, grouped into Light and Color sections. Light holds
+  exposure, shadows (lift dark areas without touching highlights),
+  contrast and dehaze (cut rain/fog haze: midtone contrast plus color,
+  negative adds haze); Color holds white balance (temp/tint), saturation
+  and vibrance (boosts muted colors more than saturated ones, so skin
+  tones and already-vivid colors are protected). Auto suggests all of
+  these from the image itself (white balance, exposure, contrast,
+  shadows, dehaze, vibrance) and replaces the current edit values with
+  its suggestions; Reset clears all enhancements. The pane's visibility
+  is remembered between sessions. Edits apply to thumbnails too.
 - **Info** (viewer, `i`): a pane in the same right-hand column as
   Enhance, shown below it when both are open, with the important facts
   about the current photo: file name, format, dimensions, size,
@@ -297,8 +302,8 @@ Deleting the sidecar file resets the photo to its original state.
 ```bash
 .venv/bin/pip install -r requirements-dev.txt
 
-.venv/bin/python -m pytest tests/ -m "not gui"   # headless loop (~5 s, 205 tests)
-.venv/bin/python -m pytest tests/               # the whole suite (~1 min, 271 tests)
+.venv/bin/python -m pytest tests/ -m "not gui"   # headless loop (~5 s, 225 tests)
+.venv/bin/python -m pytest tests/               # the whole suite (~1 min, 291 tests)
 ```
 
 Tests are grouped by markers, so you can run just the layer you are
