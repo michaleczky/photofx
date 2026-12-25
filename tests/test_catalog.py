@@ -24,42 +24,42 @@ EXPECTED_NAMES = {"IMG_0001.jpg", "IMG_0002.jpg", "beach.png",
 
 class TestScan:
     def test_finds_images_recursively(self, photo_dir):
-        photos = scan_folder(photo_dir)
+        photos = scan_folder(photo_dir).photos
         assert {p.name for p in photos} == EXPECTED_NAMES
         assert len(photos) == 6
 
     def test_sorted_case_insensitively(self, photo_dir):
-        photos = scan_folder(photo_dir)
+        photos = scan_folder(photo_dir).photos
         names = [p.name.lower() for p in photos]
         assert names == sorted(names)
 
     def test_skips_hidden_directories(self, photo_dir):
         (photo_dir / ".holidays").mkdir()
         make_image(photo_dir / ".holidays" / "secret.jpg", (100, 100), (10, 10, 10))
-        assert len(scan_folder(photo_dir)) == 6
+        assert len(scan_folder(photo_dir).photos) == 6
 
     def test_skips_trash_folder(self, photo_dir):
         (photo_dir / TRASH_DIRNAME).mkdir()
         make_image(photo_dir / TRASH_DIRNAME / "gone.jpg", (100, 100), (10, 10, 10))
-        assert len(scan_folder(photo_dir)) == 6
+        assert len(scan_folder(photo_dir).photos) == 6
 
     def test_ignores_non_image_files(self, photo_dir):
         (photo_dir / "notes.txt").write_text("hello")
         (photo_dir / "video.mp4").write_bytes(b"x")
-        assert len(scan_folder(photo_dir)) == 6
+        assert len(scan_folder(photo_dir).photos) == 6
 
     def test_skips_hidden_files(self, photo_dir):
         make_image(photo_dir / ".secret.jpg", (100, 100), (10, 10, 10))
         make_image(photo_dir / "._IMG_0001.jpg", (100, 100), (10, 10, 10))
-        assert len(scan_folder(photo_dir)) == 6
+        assert len(scan_folder(photo_dir).photos) == 6
 
     def test_missing_folder_returns_empty(self, tmp_path):
-        assert scan_folder(tmp_path / "nope") == []
+        assert scan_folder(tmp_path / "nope").photos == []
 
     def test_sidecar_json_files_are_not_images(self, photo_dir):
-        photo = scan_folder(photo_dir)[0]
+        photo = scan_folder(photo_dir).photos[0]
         save_photo(photo)  # writes IMG_0001.jpg.json
-        assert len(scan_folder(photo_dir)) == 6
+        assert len(scan_folder(photo_dir).photos) == 6
 
 
 class TestSidecar:
@@ -180,13 +180,13 @@ class TestSidecar:
 
     def test_tolerates_invalid_json(self, photo_dir):
         path = photo_dir / "beach.png"
-        (photo_dir / "beach.png.json").write_text("{not json")
+        (path.with_name("beach.png.json")).write_text("{not json")
         photo = load_photo(path)
         assert photo.flag is None and photo.rotation == 0
 
     def test_tolerates_bad_values(self, photo_dir):
         path = photo_dir / "beach.png"
-        (photo_dir / "beach.png.json").write_text(json.dumps({
+        (path.with_name("beach.png.json")).write_text(json.dumps({
             "flag": "weird",
             "rotation": 45,          # not a multiple of 90 -> ignored
             "crop": [0.1, 0.2],      # wrong length -> ignored
@@ -205,7 +205,7 @@ class TestSidecar:
 
     def test_crop_is_normalized_on_load(self, photo_dir):
         path = photo_dir / "beach.png"
-        (photo_dir / "beach.png.json").write_text(json.dumps({
+        (path.with_name("beach.png.json")).write_text(json.dumps({
             "flag": None, "rotation": 0, "crop": [0.8, 0.9, 0.1, 0.2],
         }))
         photo = load_photo(path)
@@ -252,6 +252,65 @@ class TestTrash:
     def test_trash_is_excluded_from_rescan(self, photo_dir):
         photo = load_photo(photo_dir / "sunset.jpg")
         move_to_trash(photo_dir, photo)
-        photos = scan_folder(photo_dir)
+        photos = scan_folder(photo_dir).photos
         assert "sunset.jpg" not in {p.name for p in photos}
         assert len(photos) == 5
+
+
+class TestRawScan:
+    """RAW scanning: inclusion, the RAW-wins pairing rule, skipped_raw."""
+
+    def test_raw_included_and_jpeg_twin_hidden(self, photo_dir, monkeypatch):
+        from photofx.lib import rawfile
+        monkeypatch.setattr(rawfile, "raw_available", lambda: True)
+        (photo_dir / "IMG_0001.CR2").write_bytes(b"fake raw")
+        scan = scan_folder(photo_dir)
+        names = {p.name for p in scan.photos}
+        assert "IMG_0001.CR2" in names
+        assert "IMG_0001.jpg" not in names      # RAW wins over its JPEG twin
+        assert "IMG_0002.jpg" in names
+        assert scan.skipped_raw == []
+
+    def test_pairing_is_per_folder_and_case_insensitive(self, photo_dir, monkeypatch):
+        from photofx.lib import rawfile
+        monkeypatch.setattr(rawfile, "raw_available", lambda: True)
+        (photo_dir / "img_0002.cr2").write_bytes(b"fake raw")          # lowercase stem
+        (photo_dir / "sub" / "IMG_0001.CR2").write_bytes(b"fake raw")  # same stem, other folder
+        scan = scan_folder(photo_dir)
+        names = {p.name for p in scan.photos}
+        assert "img_0002.cr2" in names
+        assert "IMG_0002.jpg" not in names       # case-insensitive stem match
+        assert "IMG_0001.jpg" in names           # RAW in sub/ doesn't hide this one
+        assert "IMG_0001.CR2" in names
+
+    def test_multiple_raws_same_stem_all_visible(self, photo_dir, monkeypatch):
+        from photofx.lib import rawfile
+        monkeypatch.setattr(rawfile, "raw_available", lambda: True)
+        (photo_dir / "IMG_0001.CR2").write_bytes(b"a")
+        (photo_dir / "IMG_0001.DNG").write_bytes(b"b")
+        scan = scan_folder(photo_dir)
+        names = {p.name for p in scan.photos}
+        assert {"IMG_0001.CR2", "IMG_0001.DNG"} <= names
+        assert "IMG_0001.jpg" not in names
+
+    def test_raw_skipped_and_reported_without_rawpy(self, photo_dir, monkeypatch):
+        from photofx.lib import rawfile
+        monkeypatch.setattr(rawfile, "rawpy", None)   # simulate missing dependency
+        (photo_dir / "IMG_0001.CR2").write_bytes(b"fake raw")
+        scan = scan_folder(photo_dir)
+        names = {p.name for p in scan.photos}
+        assert "IMG_0001.CR2" not in names
+        assert "IMG_0001.jpg" in names       # no pairing when RAW is not scanned
+        assert [p.name for p in scan.skipped_raw] == ["IMG_0001.CR2"]
+
+    def test_skipped_raw_respects_hidden_rules(self, photo_dir, monkeypatch):
+        from photofx.lib import rawfile
+        monkeypatch.setattr(rawfile, "rawpy", None)
+        (photo_dir / ".hidden.CR2").write_bytes(b"x")
+        (photo_dir / ".holidays").mkdir()
+        (photo_dir / ".holidays" / "secret.CR2").write_bytes(b"x")
+        (photo_dir / TRASH_DIRNAME).mkdir()
+        (photo_dir / TRASH_DIRNAME / "gone.CR2").write_bytes(b"x")
+        (photo_dir / "visible.CR2").write_bytes(b"x")
+        scan = scan_folder(photo_dir)
+        assert [p.name for p in scan.skipped_raw] == ["visible.CR2"]

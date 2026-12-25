@@ -73,7 +73,8 @@ newer versions. For development, see
 ```
 photofx/
 ├── lib/        # shared code used by both applications
-│   ├── catalog.py   # sidecar JSON metadata, folder scan, trash
+│   ├── catalog.py   # sidecar JSON metadata, folder scan, trash, RAW pairing
+│   ├── rawfile.py   # RAW decoding (rawpy/LibRaw), previews, container EXIF
 │   ├── render.py    # EXIF/rotate/crop/edit pipeline, thumbnail caches, worker
 │   ├── edits.py     # edit sliders: exposure, contrast, WB, saturation, Auto
 │   ├── looks.py     # named filter looks (mono, sepia, ...) as per-channel LUTs
@@ -90,7 +91,7 @@ photofx/
 │   └── bars.py      # toolbar and status bar
 └── viewer/     # the viewer application
     ├── viewer.py    # the window: photo list, actions, event wiring
-    ├── view.py      # image canvas: fit/zoom/pan rendering
+    ├── view.py      # image canvas: fit/zoom/pan rendering, async RAW develop
     ├── crop.py      # crop state: ratios, draft rect, drag geometry
     ├── enhance.py   # the enhance pane: sectioned sliders, Auto, Reset
     ├── filters.py   # the filters pane: look tiles with live previews
@@ -98,9 +99,31 @@ photofx/
     └── bars.py      # the bottom toolbar and the crop toolbar
 ```
 
+### RAW support (optional)
+
+RAW decoding needs [rawpy](https://github.com/letmaik/rawpy) (LibRaw),
+which is not installed by default:
+
+```bash
+pip install photofx[raw]     # from a release wheel
+# or, from source: pip install rawpy
+```
+
+Without it photofx works exactly as before; a folder containing RAW files
+shows a one-time warning that those files are hidden and how to enable
+them. Supported formats: CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2, PEF, SRW.
+
 ## Features
 
 - **Browse**: scrollable thumbnail grid for a folder (scanned recursively).
+- **RAW files** (optional, see above): decoded with LibRaw, with the same
+  non-destructive sidecar edits as JPEGs. Thumbnails come from the
+  embedded JPEG preview (a half-size demosaic when there is none); the
+  viewer develops the full image on a background thread behind a
+  "Developing…" placeholder, and rotation reuses the developed pixels
+  instead of re-decoding. When a folder holds both `IMG_0001.CR2` and
+  `IMG_0001.JPG`, only the RAW is shown — RAW wins, the JPEG is ignored,
+  not deleted, and the two never share flags or edits.
 - **Multi-select**: click, Ctrl-click to add/remove, Shift-click for ranges,
   Ctrl+A for all. Every operation applies to the whole selection.
 - **Rotate**: 90° right per click, stored as metadata, never touching the file.
@@ -119,7 +142,9 @@ photofx/
   about the current photo: file name, format, dimensions, size,
   modified date, and the camera data from EXIF (camera model, date
   taken, exposure, aperture, ISO, focal length, lens) when present.
-  The pane's visibility is remembered between sessions.
+  For RAW files the dimensions and exposure fields come from LibRaw,
+  which reads every container including CR3. The pane's visibility is
+  remembered between sessions.
 - **Filters** (viewer, `f`): a pane between Enhance and Info with named
   looks — Mono, Sepia, Noir, Vivid, Fade, Golden, Arctic — each shown as
   a small live preview of the current photo. Hovering a tile previews
@@ -134,7 +159,10 @@ photofx/
   (JPEG/PNG/TIFF/WebP); in the grid it exports the whole selection to a
   folder as `<stem>-edit.jpg`. Existing files are never overwritten — a
   name collision becomes `-edit-1`, `-edit-2`, ... — and the original and
-  its sidecar are never touched.
+  its sidecar are never touched. RAW exports carry the standard camera
+  EXIF read from the container and are always tagged sRGB (the demosaic
+  output); when the container yields no EXIF (e.g. CR3) and `exiftool`
+  is on PATH, it backfills the EXIF after the save.
 - **Update check**: on startup both apps quietly look for a newer
   GitHub release in the background, never blocking startup. When one
   is found a dialog offers to open the download page in the browser;
@@ -269,15 +297,15 @@ Deleting the sidecar file resets the photo to its original state.
 ```bash
 .venv/bin/pip install -r requirements-dev.txt
 
-.venv/bin/python -m pytest tests/ -m "not gui"   # headless loop (~5 s, 163 tests)
-.venv/bin/python -m pytest tests/               # the whole suite (~1 min, 211 tests)
+.venv/bin/python -m pytest tests/ -m "not gui"   # headless loop (~5 s, 205 tests)
+.venv/bin/python -m pytest tests/               # the whole suite (~1 min, 271 tests)
 ```
 
 Tests are grouped by markers, so you can run just the layer you are
 working on:
 
 - `-m "not gui"` — headless unit tests for the shared library only
-  (catalog, render, ops, edits, looks, exif, export, update, settings).
+  (catalog, render, rawfile, ops, edits, looks, exif, export, update, settings).
 - `-m gui` — the tkinter tests: `test_app.py` (grid app), `test_viewer.py`
   (viewer app), `test_ui.py` (theme/widgets). These need an X display and
   are skipped automatically when none is available. Window boots are
@@ -285,6 +313,10 @@ working on:
   test, then a sequence of user actions with assertions along the way.
 - `-m "not slow"` — everything except the subprocess launch smoke tests,
   which sleep a fixed few seconds per boot.
+- RAW tests skip when rawpy is missing; with it installed they generate
+  synthetic DNG fixtures on the fly (`tests/dngfactory.py`), so no binary
+  sample files are checked in. `requirements-dev.txt` includes rawpy, so
+  dev and CI runs cover the RAW paths.
 - Markers compose: `pytest -m "gui and not slow"`, and every group can
   also be run by file, e.g. `pytest tests/test_viewer.py -k Crop`.
 - On Linux, run the gui layer on a virtual display — no windows on your

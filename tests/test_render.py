@@ -2,8 +2,17 @@
 
 from __future__ import annotations
 
+import pytest
+
 from photofx.lib.catalog import Photo, load_photo
-from photofx.lib.render import ThumbCache, load_thumb, open_rotated, render
+from photofx.lib.render import (
+    ThumbCache,
+    load_thumb,
+    open_rotated,
+    open_rotated_preview,
+    render,
+)
+from tests.dngfactory import preview_jpeg, write_dng
 
 
 class TestOpenRotated:
@@ -197,7 +206,7 @@ class TestDiskThumbCache:
         from photofx.lib.catalog import scan_folder
         cache = DiskThumbCache(photo_dir)
         cache.put(load_photo(photo_dir / "beach.png"), 170, Image.new("RGB", (20, 15)))
-        assert len(scan_folder(photo_dir)) == 6  # .photofx_cache is skipped
+        assert len(scan_folder(photo_dir).photos) == 6  # .photofx_cache is skipped
 
 
 class TestThumbWorker:
@@ -311,3 +320,70 @@ class TestThumbCache:
         cache.drop(photo.path)
         assert cache.get(photo, 16) is None
         assert cache.get(photo, 32) is None
+
+
+@pytest.mark.usefixtures("requires_rawpy")
+class TestRawRender:
+    def test_open_rotated_demosaics_and_orients(self, tmp_path):
+        path = write_dng(tmp_path / "a.dng", orientation=6)
+        img = open_rotated(Photo(path=path))
+        assert img.size == (64, 96)       # 96x64 sensor, EXIF 6 -> portrait
+
+    def test_sidecar_rotation_stacks_on_raw(self, tmp_path):
+        path = write_dng(tmp_path / "a.dng", orientation=1)
+        img = open_rotated(Photo(path=path, rotation=90))
+        assert img.size == (64, 96)
+
+    def test_render_full_pipeline_on_raw(self, tmp_path):
+        path = write_dng(tmp_path / "a.dng", width=96, height=64)
+        photo = Photo(path=path, crop=(0.25, 0.25, 0.75, 0.75))
+        img = render(photo, max_size=32)
+        assert img.size == (32, 21)       # half of each dimension, then fit
+
+    def test_open_rotated_preview_rotates_preview_upright(self, tmp_path):
+        path = write_dng(tmp_path / "a.dng", orientation=6,
+                         preview_jpeg=preview_jpeg((48, 32)))
+        img = open_rotated_preview(Photo(path=path))
+        assert img.size == (32, 48)
+
+    def test_open_rotated_preview_non_raw_matches_open_rotated(self, photo_factory):
+        path = photo_factory(size=(800, 600), exif_orientation=6)
+        photo = Photo(path=path)
+        assert open_rotated_preview(photo).size == open_rotated(photo).size == (600, 800)
+
+    def test_load_thumb_uses_embedded_preview(self, tmp_path, monkeypatch):
+        """No demosaic when the file carries a preview JPEG."""
+        from photofx.lib import rawfile
+        path = write_dng(tmp_path / "a.dng", preview_jpeg=preview_jpeg((48, 32)))
+        calls = []
+        real = rawfile.open_raw
+        monkeypatch.setattr(rawfile, "open_raw",
+                            lambda *a, **k: calls.append(a) or real(*a, **k))
+        thumb = load_thumb(Photo(path=path), 170)
+        assert thumb is not None
+        assert calls == []
+
+    def test_load_thumb_falls_back_to_half_demosaic(self, tmp_path, monkeypatch):
+        from photofx.lib import rawfile
+        path = write_dng(tmp_path / "a.dng")        # no preview IFD
+        seen = []
+        real = rawfile.open_raw
+
+        def spy(p, *, half=False):
+            seen.append(half)
+            return real(p, half=half)
+
+        monkeypatch.setattr(rawfile, "open_raw", spy)
+        thumb = load_thumb(Photo(path=path), 170)
+        assert thumb is not None
+        assert seen == [True]                       # half-size, never full
+
+    def test_load_thumb_applies_rotation_and_edits(self, tmp_path):
+        from PIL import ImageStat
+        path = write_dng(tmp_path / "a.dng", width=96, height=64)
+        plain = load_thumb(Photo(path=path), 40)
+        rotated = load_thumb(Photo(path=path, rotation=90), 40)
+        assert max(rotated.size) <= 40
+        assert rotated.size[1] > rotated.size[0]    # portrait after 90 CW
+        bright = load_thumb(Photo(path=path, edits={"exposure": 1.0}), 40)
+        assert sum(ImageStat.Stat(bright).mean) > sum(ImageStat.Stat(plain).mean)

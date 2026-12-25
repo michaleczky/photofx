@@ -75,3 +75,61 @@ def test_whole_second_exposure_is_not_a_fraction(photo_dir):
     path = make_exif_image(photo_dir / "IMG_0001.jpg", exposure=(2, 1))
     camera = rows(photo_info(load_photo(path)), "Camera")
     assert camera["Exposure"] == "2 s"
+
+
+@pytest.mark.usefixtures("requires_rawpy")
+class TestRawInfo:
+    def test_file_rows_from_raw_container(self, tmp_path):
+        from photofx.lib.catalog import Photo
+        from tests.dngfactory import write_dng
+
+        photo = Photo(path=write_dng(tmp_path / "a.dng", orientation=1))
+        file_rows = rows(photo_info(photo), "File")
+        assert file_rows["Name"] == "a.dng"
+        assert file_rows["Format"] == "DNG"
+        assert file_rows["Dimensions"] == "96 x 64 px"
+        assert file_rows["Size"].endswith(("KB", "MB"))
+
+    def test_dimensions_are_upright(self, tmp_path):
+        from photofx.lib.catalog import Photo
+        from tests.dngfactory import write_dng
+
+        photo = Photo(path=write_dng(tmp_path / "a.dng", orientation=6))
+        file_rows = rows(photo_info(photo), "File")
+        assert file_rows["Dimensions"] == "64 x 96 px"
+
+    def test_camera_rows_from_libraw_and_exif(self, tmp_path):
+        from photofx.lib.catalog import Photo
+        from tests.dngfactory import write_dng
+
+        photo = Photo(path=write_dng(tmp_path / "a.dng"))
+        camera = rows(photo_info(photo), "Camera")
+        assert camera["Camera"] == "photofx SyntheticDNG"
+        assert camera["Date taken"] == "2024-01-02 03:04:05"
+        assert camera["Exposure"] == "1/125 s"
+        assert camera["Aperture"] == "f/2.8"
+        assert camera["ISO"] == "ISO 200"
+        assert camera["Focal length"] == "50 mm"
+        assert camera["Lens"] == "TestLens 50mm f/1.8"
+
+
+class TestRawInfoWithoutRawpy:
+    def test_file_facts_survive_without_rawpy(self, tmp_path, monkeypatch):
+        from photofx.lib import rawfile
+        from photofx.lib.catalog import Photo
+        from tests.dngfactory import write_dng
+
+        monkeypatch.setattr(rawfile, "rawpy", None)
+        photo = Photo(path=write_dng(tmp_path / "a.dng"))
+        sections = photo_info(photo)
+        file_rows = rows(sections, "File")
+        assert file_rows["Name"] == "a.dng"
+        assert file_rows["Format"] == "DNG"
+        assert "Dimensions" not in file_rows      # needs LibRaw
+        # EXIF-derived rows survive (read_exif is pure Pillow); the
+        # LibRaw exposure fields do not.
+        camera = rows(sections, "Camera")
+        assert camera.get("Camera") == "photofx SyntheticDNG"
+        assert camera.get("Date taken") == "2024-01-02 03:04:05"
+        assert "Exposure" not in camera
+        assert "ISO" not in camera

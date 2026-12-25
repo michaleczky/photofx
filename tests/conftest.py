@@ -119,3 +119,22 @@ def isolated_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("PHOTOFX_SCALE", "1")
     from photofx.lib import ui
     monkeypatch.setattr(ui, "SCALE", 1.0)
+
+
+@pytest.fixture
+def requires_rawpy():
+    """Skip the test when the optional rawpy dependency is missing."""
+    from photofx.lib import rawfile
+    if not rawfile.raw_available():
+        pytest.skip("rawpy not installed")
+
+
+@pytest.fixture
+def dng_factory(tmp_path):
+    """Callable(name='test.dng', **write_dng kwargs) -> Path inside tmp_path."""
+    from tests.dngfactory import write_dng
+
+    def make(name="test.dng", **kwargs):
+        return write_dng(tmp_path / name, **kwargs)
+
+    return make

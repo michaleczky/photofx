@@ -2,3 +2,5 @@ pytest>=8.0
 # parallel test runs; combine with a virtual display for the gui layer:
 #   xvfb-run -a python -m pytest -q -m gui -n 4
 pytest-xdist>=3.0
+# RAW support (LibRaw); the RAW tests skip when this is not installed
+rawpy>=0.28

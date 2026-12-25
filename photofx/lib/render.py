@@ -2,6 +2,10 @@
 
 Originals are never modified. Every pixel the user sees is produced here
 from the original file plus the metadata in the sidecar.
+
+RAW files (rawfile.py) enter at open_rotated()/open_rotated_preview():
+LibRaw demosaics them and applies the file orientation itself, so the
+rest of the pipeline is format-agnostic.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from . import rawfile
 from .catalog import Photo
 from .edits import apply_edits
 from .looks import apply_look
@@ -24,26 +29,41 @@ Image.MAX_IMAGE_PIXELS = None  # trust local files
 
 def open_rotated(photo: Photo) -> Image.Image:
     """Original with EXIF orientation and sidecar rotation applied (no crop)."""
-    img = Image.open(photo.path)
-    try:
-        img = ImageOps.exif_transpose(img)
-    except Exception:
-        pass
-    if not isinstance(img, Image.Image):  # exif_transpose may return None on odd files
+    if rawfile.is_raw(photo.path):
+        # LibRaw's postprocess applies the file orientation itself.
+        img = rawfile.open_raw(photo.path)
+    else:
         img = Image.open(photo.path)
+        try:
+            img = ImageOps.exif_transpose(img)
+        except Exception:
+            pass
+        if not isinstance(img, Image.Image):  # exif_transpose may return None on odd files
+            img = Image.open(photo.path)
     if photo.rotation:
         img = img.rotate(-photo.rotation, expand=True)
     return img
 
 
-def render(photo: Photo, max_size: int | None = None) -> Image.Image:
-    """Full pipeline: EXIF -> rotation -> crop -> edits -> filter look.
+def open_rotated_preview(photo: Photo, max_size: int = 1024) -> Image.Image:
+    """Rotated, uncropped base for small previews; cheap for RAW files.
 
-    Edits and the look are applied after downscaling: they are global
-    (scale-independent) operations, so this is visually identical and much
-    cheaper on large images.
+    RAW files use the embedded JPEG preview (or a half-size demosaic when
+    there is none) instead of a full demosaic, which costs seconds. Other
+    formats decode exactly like :func:`open_rotated`.
     """
-    img = open_rotated(photo)
+    if not rawfile.is_raw(photo.path):
+        return open_rotated(photo)
+    img = rawfile.open_preview(photo.path) or rawfile.open_raw(photo.path, half=True)
+    if photo.rotation:
+        img = img.rotate(-photo.rotation, expand=True)
+    if max_size and max(img.size) > max_size:
+        img.thumbnail((max_size, max_size), Image.LANCZOS)
+    return img
+
+
+def _finish(photo: Photo, img: Image.Image, max_size: int | None) -> Image.Image:
+    """Crop -> downscale -> edits -> look, on an already-rotated base."""
     if photo.crop is not None:
         x0, y0, x1, y1 = photo.crop
         w, h = img.size
@@ -57,9 +77,22 @@ def render(photo: Photo, max_size: int | None = None) -> Image.Image:
     return img
 
 
+def render(photo: Photo, max_size: int | None = None) -> Image.Image:
+    """Full pipeline: EXIF -> rotation -> crop -> edits -> filter look.
+
+    Edits and the look are applied after downscaling: they are global
+    (scale-independent) operations, so this is visually identical and much
+    cheaper on large images.
+    """
+    return _finish(photo, open_rotated(photo), max_size)
+
+
 def load_thumb(photo: Photo, size: int) -> Image.Image | None:
-    """Fast path for thumbnails: JPEG draft mode, then the full pipeline."""
+    """Fast path for thumbnails: preview/draft decode, then the pipeline."""
     try:
+        if rawfile.is_raw(photo.path):
+            # Embedded preview (or half demosaic) instead of a full demosaic.
+            return _finish(photo, open_rotated_preview(photo, size * 2), size)
         img = Image.open(photo.path)
         if img.format == "JPEG":
             img.draft("RGB", (size * 2, size * 2))

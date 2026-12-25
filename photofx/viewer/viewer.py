@@ -52,7 +52,7 @@ class Viewer(tk.Toplevel):
         self.on_change = on_change      # called with photo after any edit
         self.on_delete = on_delete      # called with photo; viewer closes/advances
 
-        self.view = ImageView(self)
+        self.view = ImageView(self, on_base_loaded=self._base_loaded)
         self.crop = CropSession()
         self.show_original = False
         self.enhance_visible = settings.get_value("enhance_pane", False)
@@ -268,8 +268,8 @@ class Viewer(tk.Toplevel):
 
     def toggle_crop(self):
         photo = self.photo
-        if photo is None:
-            return
+        if photo is None or self.view.loading:
+            return                    # a RAW is still developing; no geometry yet
         if self.crop.active:
             self._end_crop()
         else:
@@ -352,10 +352,9 @@ class Viewer(tk.Toplevel):
         photo = self.photo
         if photo is None:
             return
-        if self.view.base is None or not self.view.matches(photo):
-            self.view.load(photo)
+        base = self.view.ensure_base(photo)
         self._live_edits = None
-        photo.edits = auto_edits(self.view.base)
+        photo.edits = auto_edits(base)
         self.enhance_pane.sync(photo)
         self._changed()
         self._show(keep_crop=True)
@@ -419,7 +418,7 @@ class Viewer(tk.Toplevel):
         """One right-hand column: enhance on top, filters below, info last.
 
         Repacking the panes in a fixed order keeps that arrangement no
-        matter in which order the panes were toggled. The column itself
+        matter in which order the panes are toggled. The column itself
         is packed only while at least one pane is visible.
         """
         self.enhance_pane.frame.pack_forget()
@@ -555,3 +554,13 @@ class Viewer(tk.Toplevel):
         photo = self.photo
         if photo is not None and self.on_change:
             self.on_change(photo)
+
+    def _base_loaded(self):
+        """Async RAW develop finished: refresh preview tiles and redraw."""
+        if self.filter_visible:
+            self.filters_pane.sync(self.photo)
+        self._schedule_show()
+
+    def destroy(self):
+        self.view.close()
+        super().destroy()

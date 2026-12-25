@@ -24,6 +24,10 @@ classifiers = [
     "Topic :: Multimedia :: Graphics",
 ]
 
+[project.optional-dependencies]
+# RAW decoding (LibRaw); photofx works without it, RAW files are skipped
+raw = ["rawpy>=0.28"]
+
 [project.gui-scripts]
 # gui-scripts: on Windows the commands run under pythonw with no console
 # window, like the .pyw launchers; on Linux/MacOS they are plain scripts.

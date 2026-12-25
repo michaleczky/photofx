@@ -8,7 +8,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .looks import LOOKS
+from . import rawfile
 
+# Non-RAW formats; RAW_EXTS (rawfile) are scanned only when rawpy is present.
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
 TRASH_DIRNAME = ".photofx_trash"
 
@@ -41,6 +43,17 @@ class Photo:
     def edits_key(self) -> tuple[float, ...]:
         """Edits as a fixed-order tuple, usable in cache keys."""
         return tuple(self.edits.get(k, 0.0) for k in EDIT_KEYS)
+
+
+@dataclass
+class Scan:
+    """Folder scan result.
+
+    ``skipped_raw`` lists RAW files found while rawpy is not installed;
+    they cannot be decoded, and the UI warns about them once per folder.
+    """
+    photos: list[Photo]
+    skipped_raw: list[Path] = field(default_factory=list)
 
 
 def load_photo(path: Path) -> Photo:
@@ -85,21 +98,51 @@ def save_photo(photo: Photo) -> None:
     photo.sidecar.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
-def scan_folder(root: Path) -> list[Photo]:
-    """Recursively find images, skipping hidden dirs and the trash folder."""
+def scan_folder(root: Path) -> Scan:
+    """Recursively find images, skipping hidden dirs and the trash folder.
+
+    RAW files are included only when rawpy is installed; otherwise they are
+    collected in ``Scan.skipped_raw`` so the UI can warn about them. With
+    RAW support active, a non-RAW photo whose folder and stem match a RAW
+    (IMG_0001.JPG next to IMG_0001.CR2) is hidden: RAW wins.
+    """
     photos: list[Photo] = []
+    skipped: list[Path] = []
     if not root.is_dir():
-        return photos
+        return Scan(photos, skipped)
+    raw_ok = rawfile.raw_available()
     for path in sorted(root.rglob("*"), key=lambda p: str(p).lower()):
-        if not path.is_file() or path.suffix.lower() not in IMAGE_EXTS:
+        if not path.is_file():
             continue
         if path.name.startswith("."):
             continue  # hidden file (e.g. macOS ._ forks, editor backups)
         rel = path.relative_to(root)
         if any(part.startswith(".") for part in rel.parts[:-1]):
             continue  # hidden dir (e.g. .photofx_trash)
+        suffix = path.suffix.lower()
+        if suffix in rawfile.RAW_EXTS:
+            if raw_ok:
+                photos.append(load_photo(path))
+            else:
+                skipped.append(path)
+            continue
+        if suffix not in IMAGE_EXTS:
+            continue
         photos.append(load_photo(path))
-    return photos
+    if raw_ok:
+        photos = _hide_non_raw_twins(photos)
+    return Scan(photos, skipped)
+
+
+def _hide_non_raw_twins(photos: list[Photo]) -> list[Photo]:
+    """Drop non-RAW photos whose folder + lowercase stem matches a RAW photo."""
+    raw_keys = {(p.path.parent, p.path.stem.lower()) for p in photos
+                if rawfile.is_raw(p.path)}
+    if not raw_keys:
+        return photos
+    return [p for p in photos
+            if rawfile.is_raw(p.path)
+            or (p.path.parent, p.path.stem.lower()) not in raw_keys]
 
 
 def trash_target(root: Path, photo: Photo) -> Path:

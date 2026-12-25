@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import os
 import tkinter as tk
-from tkinter import ttk
+from pathlib import Path
+from tkinter import messagebox, ttk
 
 from photofx.lib import icons
 
@@ -88,19 +89,19 @@ def dark_style(widget: tk.Misc) -> ttk.Style:
     style.map("TButton",
               background=[("disabled", BUTTON), ("pressed", BUTTON_PRESSED),
                           ("active", BUTTON_HOVER)],
-              lightcolor=[("pressed", BUTTON_PRESSED), ("active", BUTTON_HOVER)],
-              darkcolor=[("pressed", BUTTON_PRESSED), ("active", BUTTON_HOVER)],
-              bordercolor=[("pressed", BUTTON_PRESSED), ("active", BUTTON_HOVER)],
+              lightcolor=[("pressed", BUTTON), ("active", BUTTON_HOVER)],
+              darkcolor=[("pressed", BUTTON), ("active", BUTTON_HOVER)],
+              bordercolor=[("pressed", BUTTON), ("active", BUTTON_HOVER)],
               foreground=[("disabled", "#666666")])
     style.configure("Accent.TButton", background=ACCENT, foreground="#ffffff",
                     borderwidth=0, lightcolor=ACCENT, darkcolor=ACCENT,
-                    bordercolor=ACCENT, focusthickness=0, padding=(px(10), px(5)))
+                    focusthickness=0, padding=(px(10), px(5)))
     style.map("Accent.TButton",
               background=[("disabled", BUTTON), ("pressed", "#3f86dd"),
                           ("active", "#63a9ff")],
-              lightcolor=[("pressed", "#3f86dd"), ("active", "#63a9ff")],
-              darkcolor=[("pressed", "#3f86dd"), ("active", "#63a9ff")],
-              bordercolor=[("pressed", "#3f86dd"), ("active", "#63a9ff")],
+              lightcolor=[("pressed", ACCENT), ("active", "#63a9ff")],
+              darkcolor=[("pressed", ACCENT), ("active", "#63a9ff")],
+              bordercolor=[("pressed", ACCENT), ("active", "#63a9ff")],
               foreground=[("disabled", "#666666")])
     style.configure("TEntry", fieldbackground=FIELD, foreground=FG_ENTRY,
                     bordercolor=SEPARATOR, lightcolor=SEPARATOR, darkcolor=SEPARATOR,
@@ -141,6 +142,28 @@ def tool_button(bar: tk.Misc, text: str, command, icon: str | None = None,
 def set_toggled(button: ttk.Button, on: bool) -> None:
     """Show a toolbar button as pressed (accent) or released (normal)."""
     button.configure(style="Accent.TButton" if on else "TButton")
+
+
+def show_raw_warning(parent: tk.Misc | None, folder: Path, paths: list[Path],
+                     warned: set[Path]) -> bool:
+    """Warn once per folder that RAW files are hidden (rawpy missing).
+
+    ``warned`` persists across calls so re-scans of the same folder don't
+    nag. Returns True when a warning was shown.
+    """
+    if not paths or folder in warned:
+        return False
+    warned.add(folder)
+    count = len(paths)
+    exts = ", ".join(sorted({p.suffix.lstrip(".").upper() for p in paths}))
+    noun = "file" if count == 1 else "files"
+    messagebox.showwarning(
+        "RAW files hidden",
+        f"{count} RAW {noun} ({exts}) in this folder won't be shown: "
+        "RAW support is not installed.\n\n"
+        "Install it with 'pip install photofx[raw]' and reopen the folder.",
+        parent=parent)
+    return True
 
 
 class Tooltip:

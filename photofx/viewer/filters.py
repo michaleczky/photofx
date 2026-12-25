@@ -19,7 +19,7 @@ from PIL import Image, ImageTk
 from photofx.lib import ui
 from photofx.lib.edits import apply_edits
 from photofx.lib.looks import LOOKS, apply_look
-from photofx.lib.render import open_rotated
+from photofx.lib.render import open_rotated_preview
 
 THUMB = (84, 56)    # preview size, longest side each
 COLUMNS = 2         # tiles per row; the pane is as wide as the sliders
@@ -79,10 +79,15 @@ class FiltersPane:
         self._previews[name] = image
 
     def _base(self, photo) -> Image.Image:
-        """A small copy of the photo the previews render from."""
+        """A small copy of the photo the previews render from.
+
+        While a RAW is still developing there is no base yet; the fast
+        preview render (embedded JPEG or half demosaic) keeps the tiles
+        instant instead of blocking on a full demosaic.
+        """
         img = self.viewer.view.base
         if img is None or not self.viewer.view.matches(photo):
-            img = open_rotated(photo)
+            img = open_rotated_preview(photo)
         img = img.copy()
         img.thumbnail((ui.px(THUMB[0]), ui.px(THUMB[1])), Image.LANCZOS)
         return img

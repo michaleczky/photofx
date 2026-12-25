@@ -4,6 +4,11 @@
 — the File facts always known, plus the camera data (EXIF) when present.
 Rows whose value is unknown are dropped, so a photo without EXIF simply
 shows the File section only.
+
+RAW files are handled through rawfile: format and upright dimensions come
+from LibRaw (Pillow cannot open CFA sensor data), camera make/model from
+the container's EXIF tags, and the exposure fields from LibRaw's own
+parse — which works for every container, including CR3.
 """
 
 from __future__ import annotations
@@ -13,6 +18,7 @@ from fractions import Fraction
 from PIL import Image
 from PIL.ExifTags import IFD
 
+from . import rawfile
 from .catalog import Photo
 
 # EXIF tag ids (kept local: ExifTags.TAGS maps ids to names, not the other way)
@@ -40,13 +46,19 @@ def photo_info(photo: Photo) -> list[tuple[str, list[tuple[str, str]]]]:
 # -------------------------------------------------------------- file facts
 def _file_rows(photo: Photo) -> list[tuple[str, str]]:
     rows = [("Name", photo.name)]
-    try:
-        img = Image.open(photo.path)
-        fmt = img.format or photo.path.suffix.lstrip(".").upper()
-        rows.append(("Format", fmt.upper()))
-        rows.append(("Dimensions", f"{img.size[0]} x {img.size[1]} px"))
-    except Exception:
-        pass
+    if rawfile.is_raw(photo.path):
+        rows.append(("Format", photo.path.suffix.lstrip(".").upper()))
+        dims = rawfile.raw_dimensions(photo.path)
+        if dims:
+            rows.append(("Dimensions", f"{dims[0]} x {dims[1]} px"))
+    else:
+        try:
+            img = Image.open(photo.path)
+            fmt = img.format or photo.path.suffix.lstrip(".").upper()
+            rows.append(("Format", fmt.upper()))
+            rows.append(("Dimensions", f"{img.size[0]} x {img.size[1]} px"))
+        except Exception:
+            pass
     try:
         size = photo.path.stat().st_size
         rows.append(("Size", _file_size(size)))
@@ -69,6 +81,8 @@ def _timestamp(mtime: float) -> str:
 
 # ------------------------------------------------------------- camera data
 def _camera_rows(path) -> list[tuple[str, str]]:
+    if rawfile.is_raw(path):
+        return _raw_camera_rows(path)
     try:
         exif = Image.open(path).getexif()
     except Exception:
@@ -89,6 +103,59 @@ def _camera_rows(path) -> list[tuple[str, str]]:
         ("Lens", _text(get(LENS_MODEL))),
     ]
     return [(label, value) for label, value in rows if value]
+
+
+def _raw_camera_rows(path) -> list[tuple[str, str]]:
+    """Camera rows for a RAW file: EXIF make/model + LibRaw exposure fields.
+
+    LibRaw parses ISO/shutter/aperture/focal/lens/timestamp for every
+    container (including CR3, which Pillow cannot read); camera make and
+    model are not exposed by rawpy, so those come from the EXIF tags when
+    the container is TIFF-based.
+    """
+    info = rawfile.camera_info(path)
+    exif = rawfile.read_exif(path)
+    rows: list[tuple[str, str]] = []
+    if exif is not None:
+        camera = _join(_text(exif.get(MAKE)), _text(exif.get(MODEL)))
+        if camera:
+            rows.append(("Camera", camera))
+    timestamp = info.get("timestamp")
+    if timestamp is not None:
+        rows.append(("Date taken", timestamp.strftime("%Y-%m-%d %H:%M:%S")))
+    elif exif is not None:
+        sub = exif.get_ifd(IFD.Exif)
+        date = _exif_date(_text(sub.get(DATETIME_ORIGINAL) or exif.get(DATETIME)))
+        if date:
+            rows.append(("Date taken", date))
+    shutter = info.get("shutter")
+    if shutter:
+        rows.append(("Exposure", _shutter_text(shutter)))
+    aperture = info.get("aperture")
+    if aperture:
+        rows.append(("Aperture", f"f/{aperture:g}"))
+    iso = info.get("iso")
+    if iso:
+        rows.append(("ISO", f"ISO {int(round(iso))}"))
+    focal = info.get("focal")
+    if focal:
+        rows.append(("Focal length", f"{focal:g} mm"))
+    lens = _text(info.get("lens_model"))
+    if lens:
+        rows.append(("Lens", lens))
+    return rows
+
+
+def _shutter_text(seconds: float) -> str:
+    """'1/125 s' for short exposures, '2 s' for whole seconds.
+
+    LibRaw reports floats with single-precision noise, so the fraction is
+    derived with a tight denominator bound to keep the display clean.
+    """
+    if seconds >= 1:
+        return f"{seconds:g} s"
+    fraction = Fraction(seconds).limit_denominator(1000)
+    return f"{fraction.numerator}/{fraction.denominator} s"
 
 
 def _text(value) -> str | None:

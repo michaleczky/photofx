@@ -490,3 +490,53 @@ class TestEmbeddedViewer:
         assert photo not in viewer.photos
         assert viewer.index < len(viewer.photos)
         viewer.destroy()
+
+
+@requires_display
+class TestRawWarning:
+    """Grid app: warn once when a folder has RAW files but rawpy is missing."""
+
+    def test_warns_on_open_and_not_on_rescan(self, photo_dir, monkeypatch):
+        from photofx.app.main import App
+        from photofx.lib import rawfile, ui
+
+        (photo_dir / "IMG_9999.CR2").write_bytes(b"fake raw")
+        monkeypatch.setattr(rawfile, "rawpy", None)   # simulate missing rawpy
+        calls = []
+        monkeypatch.setattr(ui.messagebox, "showwarning",
+                            lambda *a, **k: calls.append(a))
+
+        app = App(restore_folder=False)
+        try:
+            app.open_folder(str(photo_dir))
+            assert len(calls) == 1
+            assert "1 RAW file (CR2)" in calls[0][1]
+            assert "IMG_9999.CR2" not in {p.name for p in app.all_photos}
+            app.rescan()                              # same folder: no re-nag
+            assert len(calls) == 1
+        finally:
+            app.grid.thumbs.pending.clear()
+            app.destroy()
+
+    def test_exclude_pattern_suppresses_the_warning(self, photo_dir, monkeypatch):
+        import json
+        from photofx.app.main import App
+        from photofx.lib import rawfile, settings, ui
+
+        (photo_dir / "IMG_9999.CR2").write_bytes(b"fake raw")
+        monkeypatch.setattr(rawfile, "rawpy", None)
+        cfg = settings.config_dir()
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg / "settings.json").write_text(
+            json.dumps({"exclude": ["CR2$"]}), encoding="utf-8")
+        calls = []
+        monkeypatch.setattr(ui.messagebox, "showwarning",
+                            lambda *a, **k: calls.append(a))
+
+        app = App(restore_folder=False)
+        try:
+            app.open_folder(str(photo_dir))
+            assert calls == []       # deliberately excluded RAWs don't nag
+        finally:
+            app.grid.thumbs.pending.clear()
+            app.destroy()

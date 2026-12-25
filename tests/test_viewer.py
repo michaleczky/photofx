@@ -37,7 +37,7 @@ def viewer(photo_dir):
 
     root = tk.Tk()
     root.withdraw()
-    photos = scan_folder(photo_dir)
+    photos = scan_folder(photo_dir).photos
     window = Viewer(root, photos, 0, on_change=save_photo)
     window.update_idletasks()
     yield window
@@ -400,7 +400,7 @@ class TestEnhancePane:
 
         root = tk.Tk()
         root.withdraw()
-        photos = scan_folder(photo_dir)
+        photos = scan_folder(photo_dir).photos
         assert settings.get_value("enhance_pane", False) is False
         first = Viewer(root, list(photos), 0)
         assert not first.enhance_visible        # hidden on first launch
@@ -497,7 +497,7 @@ class TestFiltersPane:
 
         root = tk.Tk()
         root.withdraw()
-        photos = scan_folder(photo_dir)
+        photos = scan_folder(photo_dir).photos
         assert settings.get_value("filters_pane", False) is False
         first = Viewer(root, list(photos), 0)
         assert not first.filter_visible        # hidden on first launch
@@ -565,7 +565,7 @@ class TestInfoPane:
                         exposure=(1, 125), aperture=(28, 10), iso=200)
         root = tk.Tk()
         root.withdraw()
-        window = Viewer(root, scan_folder(folder), 0)
+        window = Viewer(root, scan_folder(folder).photos, 0)
         try:
             window.toggle_info()
             texts = self._texts(window)
@@ -585,7 +585,7 @@ class TestInfoPane:
 
         root = tk.Tk()
         root.withdraw()
-        photos = scan_folder(photo_dir)
+        photos = scan_folder(photo_dir).photos
         assert settings.get_value("info_pane", False) is False
         first = Viewer(root, list(photos), 0)
         assert not first.info_visible          # hidden on first launch
@@ -733,3 +733,192 @@ class TestStandaloneEntry:
         finally:
             proc.terminate()
             proc.communicate(timeout=10)
+
+
+@requires_display
+class TestStandaloneRawWarning:
+    """Standalone viewer: a RAW-only folder without rawpy explains itself."""
+
+    def test_raw_only_folder_warns_instead_of_no_photos(self, monkeypatch, tmp_path):
+        import tkinter.messagebox as mb
+        from photofx.lib import rawfile, ui
+        from photofx.viewer.__main__ import main
+
+        folder = tmp_path / "rawonly"
+        folder.mkdir()
+        (folder / "IMG_0001.CR2").write_bytes(b"fake raw")
+        monkeypatch.setattr(rawfile, "rawpy", None)   # simulate missing rawpy
+        calls = []
+        monkeypatch.setattr(mb, "showinfo", lambda *a, **k: calls.append("info"))
+        monkeypatch.setattr(ui.messagebox, "showwarning",
+                            lambda *a, **k: calls.append("warning"))
+        main([str(folder)])       # returns before the mainloop: nothing to show
+        assert calls == ["warning"]
+
+
+@requires_display
+@pytest.mark.usefixtures("requires_rawpy")
+class TestRawViewer:
+    """RAW photos in the viewer: async develop, fast rotation, fallbacks."""
+
+    def _wait_base(self, window, timeout=15.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            window.update()
+            if window.view.base is not None:
+                return True
+            time.sleep(0.02)
+        return False
+
+    def _window(self, root, photo):
+        from photofx.viewer.viewer import Viewer
+        return Viewer(root, [photo], 0)
+
+    def test_develops_async_then_rotates_without_redemosaic(self, tmp_path, monkeypatch):
+        import tkinter as tk
+        from photofx.lib import rawfile
+        from photofx.lib.catalog import Photo
+        from tests.dngfactory import write_dng
+
+        calls = []
+        real = rawfile.open_raw
+        monkeypatch.setattr(rawfile, "open_raw",
+                            lambda *a, **k: calls.append(1) or real(*a, **k))
+
+        path = write_dng(tmp_path / "a.dng", width=96, height=64)
+        root = tk.Tk()
+        root.withdraw()
+        window = self._window(root, Photo(path=path))
+        try:
+            assert self._wait_base(window)          # async develop finished
+            assert window.view.base.size == (96, 64)
+            assert window.view.matches(window.photo)
+            assert len(calls) == 1
+
+            window.rotate(90)                       # derived, not re-demosaiced
+            assert window.view.base.size == (64, 96)
+            assert window.view.matches(window.photo)
+            assert len(calls) == 1
+            assert not window.view.loading
+        finally:
+            window.destroy()
+            root.destroy()
+
+    def test_navigation_cancels_stale_develop(self, tmp_path):
+        import tkinter as tk
+        from photofx.lib.catalog import Photo
+        from tests.dngfactory import write_dng
+
+        first = write_dng(tmp_path / "a.dng")
+        second = write_dng(tmp_path / "b.dng")
+        root = tk.Tk()
+        root.withdraw()
+        window = self._window(root, Photo(path=first))
+        window.photos.append(Photo(path=second))
+        try:
+            window.update()                         # first develop starts
+            window.navigate(1)                      # away before it finishes
+            assert self._wait_base(window)
+            assert window.view.matches(window.photo)
+            assert window.view.base_key[0] == str(second)
+        finally:
+            window.destroy()
+            root.destroy()
+
+    def test_corrupt_raw_fails_without_retry_loop(self, tmp_path):
+        import tkinter as tk
+        from photofx.lib.catalog import Photo
+
+        bad = tmp_path / "bad.dng"
+        bad.write_bytes(b"not a raw file")
+        root = tk.Tk()
+        root.withdraw()
+        window = self._window(root, Photo(path=bad))
+        try:
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:      # wait for the develop to start
+                window.update()
+                if window.view.loading:
+                    break
+                time.sleep(0.01)
+            while window.view.loading and time.monotonic() < deadline:
+                window.update()
+                time.sleep(0.02)
+            assert window.view.base is None
+            assert not window.view.loading
+            gen = window.view._gen
+            for _ in range(5):                      # redraws must not retry
+                window.update()
+                time.sleep(0.05)
+            assert window.view._gen == gen
+        finally:
+            window.destroy()
+            root.destroy()
+
+    def test_filters_fall_back_to_fast_preview(self, tmp_path, monkeypatch):
+        import tkinter as tk
+        from photofx.lib.catalog import Photo
+        from photofx.viewer import filters as filters_mod
+        from tests.dngfactory import preview_jpeg, write_dng
+
+        path = write_dng(tmp_path / "a.dng", preview_jpeg=preview_jpeg((48, 32)))
+        root = tk.Tk()
+        root.withdraw()
+        photo = Photo(path=path)
+        window = self._window(root, photo)
+        try:
+            calls = []
+            real = filters_mod.open_rotated_preview
+            monkeypatch.setattr(filters_mod, "open_rotated_preview",
+                                lambda p: calls.append(p) or real(p))
+            window.view.invalidate()                # no base -> fallback path
+            window.filters_pane.sync(photo)
+            assert calls == [photo]
+            assert window.filters_pane.body.winfo_children()   # tiles built
+        finally:
+            window.destroy()
+            root.destroy()
+
+    def test_auto_enhance_on_raw(self, tmp_path):
+        import tkinter as tk
+        from photofx.lib.catalog import Photo
+        from tests.dngfactory import write_dng
+
+        path = write_dng(tmp_path / "a.dng")
+        root = tk.Tk()
+        root.withdraw()
+        window = self._window(root, Photo(path=path))
+        try:
+            window.toggle_enhance()
+            window.auto_enhance()                   # synchronous ensure_base
+            assert window.view.base is not None
+            assert isinstance(window.photo.edits, dict)
+        finally:
+            window.destroy()
+            root.destroy()
+
+    def test_info_pane_shows_raw_metadata(self, tmp_path):
+        import tkinter as tk
+        from photofx.lib.catalog import Photo
+        from tests.dngfactory import write_dng
+
+        path = write_dng(tmp_path / "a.dng")
+        root = tk.Tk()
+        root.withdraw()
+        window = self._window(root, Photo(path=path))
+        try:
+            window.toggle_info()
+            texts = []
+            for child in window.info_pane.body.winfo_children():
+                if child.winfo_class() == "TFrame":
+                    for widget in child.winfo_children():
+                        texts.append(str(widget.cget("text")))
+                elif child.winfo_class() == "TLabel":
+                    texts.append(str(child.cget("text")))
+            for expected in ("DNG", "96 x 64 px", "photofx SyntheticDNG",
+                             "1/125 s", "f/2.8", "ISO 200", "50 mm",
+                             "TestLens 50mm f/1.8"):
+                assert expected in texts
+        finally:
+            window.destroy()
+            root.destroy()

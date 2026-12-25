@@ -122,3 +122,115 @@ class TestExportMetadata:
         path = photo_factory()
         dest = export_photo(Photo(path=path), path.with_name("out.jpg"))
         assert Image.open(dest).size == (800, 600)
+
+
+@pytest.mark.usefixtures("requires_rawpy")
+class TestRawExportMetadata:
+    def test_raw_export_carries_standard_exif(self, tmp_path):
+        from PIL.ExifTags import IFD
+        from tests.dngfactory import write_dng
+
+        src = write_dng(tmp_path / "a.dng", orientation=6)
+        dest = export_photo(Photo(path=src), tmp_path / "out.jpg")
+
+        img = Image.open(dest)
+        assert img.size == (64, 96)          # demosaiced and upright
+        exif = img.getexif()
+        assert exif.get(271) == "photofx"
+        assert exif.get(272) == "SyntheticDNG"
+        assert exif.get(274) is None         # orientation baked into pixels
+        assert 256 not in exif               # no sensor-structure tags
+        assert 50706 not in exif             # no DNG-specific tags
+        sub = exif.get_ifd(IFD.Exif)
+        assert sub.get(34855) == 200         # ISO
+        assert float(sub.get(33434)) == pytest.approx(1 / 125)
+        assert sub.get(42036) == "TestLens 50mm f/1.8"
+
+    def test_raw_export_tags_srgb_not_source_icc(self, tmp_path):
+        import io
+        from PIL import ImageCms
+        from tests.dngfactory import write_dng
+
+        src = write_dng(tmp_path / "a.dng")
+        dest = export_photo(Photo(path=src), tmp_path / "out.jpg")
+        icc = Image.open(dest).info.get("icc_profile")
+        assert icc
+        name = ImageCms.getProfileName(
+            ImageCms.ImageCmsProfile(io.BytesIO(icc)))
+        assert "sRGB" in name
+
+    def test_unreadable_container_still_tags_srgb_and_backfills(self, tmp_path, monkeypatch):
+        """CR3-like case: no tier-1 EXIF, sRGB ICC kept, tier 2 attempted."""
+        from photofx.lib import export as export_mod
+        from tests.dngfactory import write_dng
+
+        src = write_dng(tmp_path / "a.dng")
+        monkeypatch.setattr(export_mod, "_raw_exif", lambda photo: None)
+        backfill = []
+        monkeypatch.setattr(export_mod, "_backfill_exif",
+                            lambda photo, dest: backfill.append(dest))
+        dest = export_photo(Photo(path=src), tmp_path / "out.jpg")
+        img = Image.open(dest)
+        assert img.getexif().get(271) is None
+        assert img.info.get("icc_profile")       # sRGB still tagged
+        assert backfill == [dest]                # tier 2 attempted
+
+    def test_backfill_skipped_when_exif_present(self, tmp_path, monkeypatch):
+        from photofx.lib import export as export_mod
+        from tests.dngfactory import write_dng
+
+        src = write_dng(tmp_path / "a.dng")
+        backfill = []
+        monkeypatch.setattr(export_mod, "_backfill_exif",
+                            lambda photo, dest: backfill.append(dest))
+        export_photo(Photo(path=src), tmp_path / "out.jpg")
+        assert backfill == []
+
+
+class TestExiftoolBackfill:
+    """Tier 2 command construction; the tool itself is optional."""
+
+    def test_runs_exiftool_with_orientation_excluded(self, tmp_path, monkeypatch):
+        from photofx.lib import export as export_mod
+
+        runs = []
+        monkeypatch.setattr(export_mod.shutil, "which",
+                            lambda name: "/usr/bin/exiftool")
+        monkeypatch.setattr(export_mod.subprocess, "run",
+                            lambda *a, **k: runs.append((a, k)))
+        src = tmp_path / "a.cr3"
+        dest = tmp_path / "out.jpg"
+        export_mod._backfill_exif(Photo(path=src), dest)
+        assert len(runs) == 1
+        args, kwargs = runs[0]
+        cmd = args[0]
+        assert cmd[0] == "/usr/bin/exiftool"
+        assert "-overwrite_original" in cmd
+        assert "--IFD0:Orientation" in cmd
+        assert str(src) in cmd
+        assert cmd[-1] == str(dest)
+        assert kwargs.get("check") is True
+
+    def test_noop_without_exiftool(self, tmp_path, monkeypatch):
+        from photofx.lib import export as export_mod
+
+        runs = []
+        monkeypatch.setattr(export_mod.shutil, "which", lambda name: None)
+        monkeypatch.setattr(export_mod.subprocess, "run",
+                            lambda *a, **k: runs.append(a))
+        export_mod._backfill_exif(Photo(path=tmp_path / "a.cr3"), tmp_path / "out.jpg")
+        assert runs == []
+
+    def test_failures_are_swallowed(self, tmp_path, monkeypatch):
+        import subprocess
+        from photofx.lib import export as export_mod
+
+        monkeypatch.setattr(export_mod.shutil, "which",
+                            lambda name: "/usr/bin/exiftool")
+
+        def fail(*a, **k):
+            raise subprocess.CalledProcessError(1, "exiftool")
+
+        monkeypatch.setattr(export_mod.subprocess, "run", fail)
+        export_mod._backfill_exif(Photo(path=tmp_path / "a.cr3"),
+                                  tmp_path / "out.jpg")   # must not raise

@@ -20,7 +20,7 @@ def main(argv: list[str] | None = None) -> None:
 
     from photofx.lib.catalog import scan_folder, save_photo
     from photofx.lib.ops import delete_photo
-    from photofx.lib import settings, update
+    from photofx.lib import settings, ui, update
     from photofx.viewer.viewer import Viewer
 
     argv = sys.argv[1:] if argv is None else argv
@@ -45,9 +45,14 @@ def main(argv: list[str] | None = None) -> None:
         return
     if remember:
         settings.save_folder(folder)
-    photos = scan_folder(folder)
+    scan = scan_folder(folder)
+    photos = scan.photos
     if not photos:
-        messagebox.showinfo("photofx viewer", "No photos found in that folder.")
+        if scan.skipped_raw:
+            # Only RAW files, but no RAW support: say why, not "no photos".
+            ui.show_raw_warning(root, folder, scan.skipped_raw, set())
+        else:
+            messagebox.showinfo("photofx viewer", "No photos found in that folder.")
         root.destroy()
         return
 
@@ -63,6 +68,7 @@ def main(argv: list[str] | None = None) -> None:
             root.destroy()
 
     viewer = Viewer(root, photos, 0, on_change=on_change, on_delete=on_delete)
+    ui.show_raw_warning(viewer, folder, scan.skipped_raw, set())
     viewer.title(f"photofx viewer — {folder.name}")
     viewer.protocol("WM_DELETE_WINDOW", root.destroy)
     update.maybe_prompt(viewer)

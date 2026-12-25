@@ -17,7 +17,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from photofx.lib.catalog import PICK, REJECT, Photo, save_photo, scan_folder
+from photofx.lib.catalog import PICK, REJECT, Photo, Scan, save_photo, scan_folder
 from photofx.lib import ui
 from photofx.lib import update
 from photofx.lib.export import default_dest, export_photo, unique_dest
@@ -48,6 +48,7 @@ class App(tk.Tk):
         self.all_photos: list[Photo] = []
         self.filter = PhotoFilter()
         self.viewer: Viewer | None = None
+        self._raw_warned: set[Path] = set()   # folders already warned about hidden RAW
 
         self.toolbar = Toolbar(self)
         self._build_grid()
@@ -114,17 +115,22 @@ class App(tk.Tk):
         self.grid.shutdown()
         self.root_folder = folder
         self.title(f"photofx — {folder.name}")
-        self.all_photos = self._scan(folder)
+        scan = self._scan(folder)
+        self.all_photos = scan.photos
+        ui.show_raw_warning(self, folder, scan.skipped_raw, self._raw_warned)
         self.grid.set_worker(ThumbWorker(folder, self.grid.cache))
         self._apply_filter(keep_selection=False)
 
-    def _scan(self, folder: Path) -> list[Photo]:
+    def _scan(self, folder: Path) -> Scan:
         """Scan, dropping photos whose name matches a user exclude pattern."""
+        scan = scan_folder(folder)
         excluded = settings.exclude_patterns()
         if not excluded:
-            return scan_folder(folder)
-        return [p for p in scan_folder(folder)
-                if not any(rx.search(p.name) for rx in excluded)]
+            return scan
+        return Scan(
+            [p for p in scan.photos if not any(rx.search(p.name) for rx in excluded)],
+            [p for p in scan.skipped_raw if not any(rx.search(p.name) for rx in excluded)],
+        )
 
     def destroy(self):
         self.grid.shutdown()
@@ -132,7 +138,10 @@ class App(tk.Tk):
 
     def rescan(self):
         if self.root_folder:
-            self.all_photos = self._scan(self.root_folder)
+            scan = self._scan(self.root_folder)
+            self.all_photos = scan.photos
+            ui.show_raw_warning(self, self.root_folder, scan.skipped_raw,
+                                self._raw_warned)
             self._apply_filter()
 
     # -------------------------------------------------------------- filtering

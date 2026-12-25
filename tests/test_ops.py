@@ -62,19 +62,19 @@ class TestApplyRotation:
 
 class TestDeletePhoto:
     def test_moves_to_trash_and_returns_path(self, photo_dir):
-        photo = scan_folder(photo_dir)[0]
+        photo = scan_folder(photo_dir).photos[0]
         trash = delete_photo(photo_dir, photo)
         assert trash == photo_dir / ".photofx_trash"
         assert (trash / photo.name).exists()
         assert not photo.path.exists()
 
     def test_falls_back_to_own_folder(self, photo_dir):
-        photo = scan_folder(photo_dir)[0]
+        photo = scan_folder(photo_dir).photos[0]
         trash = delete_photo(None, photo)
         assert trash == photo_dir / ".photofx_trash"
         assert (trash / photo.name).exists()
 
     def test_preserves_subfolders(self, photo_dir):
-        photo = next(p for p in scan_folder(photo_dir) if p.path.parent.name == "sub")
+        photo = next(p for p in scan_folder(photo_dir).photos if p.path.parent.name == "sub")
         delete_photo(photo_dir, photo)
         assert (photo_dir / ".photofx_trash" / "sub" / photo.name).exists()

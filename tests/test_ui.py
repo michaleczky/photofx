@@ -139,3 +139,42 @@ class TestTooltip:
         tip._cancel()
         root.update()
         assert tip._tip is None
+
+
+class TestRawWarning:
+    """The hidden-RAW warning: content, once per folder, no nagging.
+
+    The messagebox is mocked, so these need no display of their own.
+    """
+
+    def test_warns_once_per_folder(self, tmp_path, monkeypatch):
+        calls = []
+        monkeypatch.setattr(ui.messagebox, "showwarning",
+                            lambda *a, **k: calls.append(a))
+        folder = tmp_path / "pics"
+        raw = folder / "IMG_0001.CR2"
+        warned = set()
+        assert ui.show_raw_warning(None, folder, [raw], warned) is True
+        assert ui.show_raw_warning(None, folder, [raw], warned) is False  # no re-nag
+        assert len(calls) == 1
+        assert calls[0][0] == "RAW files hidden"
+        assert "1 RAW file (CR2)" in calls[0][1]
+        assert "photofx[raw]" in calls[0][1]
+
+    def test_no_warning_without_raw_files(self, tmp_path, monkeypatch):
+        calls = []
+        monkeypatch.setattr(ui.messagebox, "showwarning",
+                            lambda *a, **k: calls.append(a))
+        assert ui.show_raw_warning(None, tmp_path, [], set()) is False
+        assert calls == []
+
+    def test_other_folder_warns_again_and_formats_are_listed(self, tmp_path, monkeypatch):
+        calls = []
+        monkeypatch.setattr(ui.messagebox, "showwarning",
+                            lambda *a, **k: calls.append(a))
+        warned = set()
+        a, b = tmp_path / "a", tmp_path / "b"
+        ui.show_raw_warning(None, a, [a / "x.CR2", a / "y.NEF"], warned)
+        ui.show_raw_warning(None, b, [b / "z.DNG"], warned)
+        assert len(calls) == 2
+        assert "2 RAW files (CR2, NEF)" in calls[0][1]
