@@ -1,1 +1,3 @@
 Pillow>=10.0
+# RAW decoding (LibRaw); photofx.lib.rawfile imports it optionally
+rawpy>=0.28

@@ -123,7 +123,7 @@ def isolated_settings(tmp_path, monkeypatch):
 
 @pytest.fixture
 def requires_rawpy():
-    """Skip the test when the optional rawpy dependency is missing."""
+    """Skip the test when rawpy is not importable."""
     from photofx.lib import rawfile
     if not rawfile.raw_available():
         pytest.skip("rawpy not installed")

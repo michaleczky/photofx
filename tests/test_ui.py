@@ -159,7 +159,7 @@ class TestRawWarning:
         assert len(calls) == 1
         assert calls[0][0] == "RAW files hidden"
         assert "1 RAW file (CR2)" in calls[0][1]
-        assert "photofx[raw]" in calls[0][1]
+        assert "pip install rawpy" in calls[0][1]
 
     def test_no_warning_without_raw_files(self, tmp_path, monkeypatch):
         calls = []

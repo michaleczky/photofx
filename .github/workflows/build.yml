@@ -54,8 +54,8 @@ jobs:
 
       - name: Build frozen executables
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name photofx --paths . --add-data "photofx/lib/icons;photofx/lib/icons" packaging/win/entry_grid.py
-          pyinstaller --noconfirm --clean --onefile --windowed --name photofx-viewer --paths . --add-data "photofx/lib/icons;photofx/lib/icons" packaging/win/entry_viewer.py
+          pyinstaller --noconfirm --clean --collect-all rawpy --onefile --windowed --name photofx --paths . --add-data "photofx/lib/icons;photofx/lib/icons" packaging/win/entry_grid.py
+          pyinstaller --noconfirm --clean --collect-all rawpy --onefile --windowed --name photofx-viewer --paths . --add-data "photofx/lib/icons;photofx/lib/icons" packaging/win/entry_viewer.py
 
       - name: Build installer
         run: |

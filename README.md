@@ -99,24 +99,21 @@ photofx/
     └── bars.py      # the bottom toolbar and the crop toolbar
 ```
 
-### RAW support (optional)
+### RAW support
 
-RAW decoding needs [rawpy](https://github.com/letmaik/rawpy) (LibRaw),
-which is not installed by default:
+RAW decoding uses [rawpy](https://github.com/letmaik/rawpy) (LibRaw), which
+is installed automatically with photofx — it is a package dependency and
+part of `requirements.txt`, so wheels, `pip install .` and the launcher
+scripts all include it. Supported formats: CR2, CR3, NEF, ARW, DNG, RAF,
+ORF, RW2, PEF, SRW.
 
-```bash
-pip install photofx[raw]     # from a release wheel
-# or, from source: pip install rawpy
-```
-
-Without it photofx works exactly as before; a folder containing RAW files
-shows a one-time warning that those files are hidden and how to enable
-them. Supported formats: CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2, PEF, SRW.
+If rawpy is missing or broken, photofx still works: RAW files are skipped
+and a folder containing them shows a one-time warning with the fix.
 
 ## Features
 
 - **Browse**: scrollable thumbnail grid for a folder (scanned recursively).
-- **RAW files** (optional, see above): decoded with LibRaw, with the same
+- **RAW files**: decoded with LibRaw, with the same
   non-destructive sidecar edits as JPEGs. Thumbnails come from the
   embedded JPEG preview (a half-size demosaic when there is none); the
   viewer develops the full image on a background thread behind a

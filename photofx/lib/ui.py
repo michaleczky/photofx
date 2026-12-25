@@ -161,7 +161,7 @@ def show_raw_warning(parent: tk.Misc | None, folder: Path, paths: list[Path],
         "RAW files hidden",
         f"{count} RAW {noun} ({exts}) in this folder won't be shown: "
         "RAW support is not installed.\n\n"
-        "Install it with 'pip install photofx[raw]' and reopen the folder.",
+        "Install it with 'pip install rawpy' and reopen the folder.",
         parent=parent)
     return True
 

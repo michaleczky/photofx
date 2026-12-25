@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "A lightweight photo catalog and editor: thumbnail grid plus single-photo viewer"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["Pillow>=10.0"]
+dependencies = ["Pillow>=10.0", "rawpy>=0.28"]
 keywords = ["photos", "photography", "catalog", "viewer", "culling"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -23,10 +23,6 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Topic :: Multimedia :: Graphics",
 ]
-
-[project.optional-dependencies]
-# RAW decoding (LibRaw); photofx works without it, RAW files are skipped
-raw = ["rawpy>=0.28"]
 
 [project.gui-scripts]
 # gui-scripts: on Windows the commands run under pythonw with no console

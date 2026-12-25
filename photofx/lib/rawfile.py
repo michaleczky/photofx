@@ -1,7 +1,8 @@
 """RAW decoding (LibRaw via rawpy) and RAW-container metadata.
 
-rawpy is an optional dependency: this module imports fine without it and
-:func:`raw_available` reports False, in which case callers skip RAW files.
+rawpy is a required dependency, but this module still imports fine without
+it: :func:`raw_available` reports False and callers skip RAW files, so a
+broken install degrades gracefully instead of crashing.
 
 Orientation: LibRaw's ``postprocess()`` applies the file's orientation
 itself (default ``user_flip=-1``), so :func:`open_raw` returns upright
@@ -54,7 +55,7 @@ def is_raw(path: Path) -> bool:
 def _require_rawpy() -> None:
     if rawpy is None:
         raise RuntimeError(
-            "RAW support requires rawpy: pip install photofx[raw]")
+            "RAW support requires rawpy: pip install rawpy")
 
 
 def open_raw(path: Path, *, half: bool = False) -> Image.Image:
